@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="docs/icon-badge.png" width="128" alt="HORIDriver Tool icon">
+  <img src="https://repository-images.githubusercontent.com/1509254264/22a66816-ef5b-4ad6-afda-d13bcfff6b24" width="100%" alt="HORIDriver Tool — macOS driver for the HORI Racing Wheel Overdrive">
 
   # HORIDriver Tool
 
@@ -405,7 +405,7 @@ HORIGIPWeelMacDriver/
 │   ├── daemon/                 # Boot helper LaunchDaemon (recommended)
 │   ├── helper/                 # wheel_config.c (libusb) + README
 │   └── setup_helper.sh         # Installs the boot helper
-├── docs/                       # Icon, README badge and screenshots
+├── docs/                       # Icon, banner, README badge and screenshots
 ├── LICENSE                     # GNU General Public License v2.0
 ├── README.md
 └── .gitignore
