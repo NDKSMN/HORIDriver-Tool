@@ -1,0 +1,21 @@
+# Boot helper (recommended)
+
+The app installs only the kext. Install this helper if the wheel is not detected after a
+restart or a re-plug: macOS needs the wheel in USB configuration 1 to publish the
+interface the driver matches, and the helper also reloads `HORIGIPWheel.kext` if it is not
+loaded.
+
+`horigipwheel-helper.sh` (in `../daemon/`) runs as a small root LaunchDaemon. Every two
+seconds it runs `wheel_config` and, if needed, loads `HORIGIPWheel.kext`.
+
+Build `wheel_config` (needs libusb: `brew install libusb`):
+
+```bash
+clang wheel_config.c -I/usr/local/include/libusb-1.0 -L/usr/local/lib -lusb-1.0 -o wheel_config
+```
+
+Then install the helper from a root shell:
+
+```bash
+bash ../setup_helper.sh
+```
