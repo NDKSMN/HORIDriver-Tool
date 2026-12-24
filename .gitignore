@@ -1,0 +1,17 @@
+# Build outputs and release artifacts
+build/
+driver/build/
+app/build/
+dist/
+driver/helper/wheel_config
+*.o
+
+# Local only
+.DS_Store
+testlogs/
+tapclick/
+tools/
+aba-src/
+.freebuff/
+__pycache__/
+*.log
