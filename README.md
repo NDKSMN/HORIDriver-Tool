@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="https://repository-images.githubusercontent.com/1509254264/22a66816-ef5b-4ad6-afda-d13bcfff6b24" width="100%" alt="HORIDriver Tool — macOS driver for the HORI Racing Wheel Overdrive">
+  <img src="https://cdn.jsdelivr.net/gh/NDKSMN/HORIGIPWeelMacDriver@main/docs/banner.png" width="100%" alt="HORIDriver Tool — macOS driver for the HORI Racing Wheel Overdrive">
 
   # HORIDriver Tool
 
@@ -84,28 +84,28 @@ Questions, test results, bug reports and team applications have a home on the **
 <table>
   <tr>
     <td align="center" width="50%">
-      <a href="docs/screenshots/remap.png"><img src="docs/screenshots/remap.png" alt="Remap tab" width="100%"></a>
+      <a href="https://cdn.jsdelivr.net/gh/NDKSMN/HORIGIPWeelMacDriver@main/docs/screenshots/remap.png"><img src="https://cdn.jsdelivr.net/gh/NDKSMN/HORIGIPWeelMacDriver@main/docs/screenshots/remap.png" alt="Remap tab" width="100%"></a>
       <br><sub><b>Remap</b> — pick what each wheel control sends to macOS</sub>
     </td>
     <td align="center" width="50%">
-      <a href="docs/screenshots/sensitivity.png"><img src="docs/screenshots/sensitivity.png" alt="Sensitivity tab" width="100%"></a>
+      <a href="https://cdn.jsdelivr.net/gh/NDKSMN/HORIGIPWeelMacDriver@main/docs/screenshots/sensitivity.png"><img src="https://cdn.jsdelivr.net/gh/NDKSMN/HORIGIPWeelMacDriver@main/docs/screenshots/sensitivity.png" alt="Sensitivity tab" width="100%"></a>
       <br><sub><b>Sensitivity</b> — steering range, multiplier and deadzone</sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <a href="docs/screenshots/test.png"><img src="docs/screenshots/test.png" alt="Test tab" width="100%"></a>
+      <a href="https://cdn.jsdelivr.net/gh/NDKSMN/HORIGIPWeelMacDriver@main/docs/screenshots/test.png"><img src="https://cdn.jsdelivr.net/gh/NDKSMN/HORIGIPWeelMacDriver@main/docs/screenshots/test.png" alt="Test tab" width="100%"></a>
       <br><sub><b>Test</b> — live buttons, pedals, drift check and calibration</sub>
     </td>
     <td align="center" width="50%">
-      <a href="docs/screenshots/logs.png"><img src="docs/screenshots/logs.png" alt="Logs tab" width="100%"></a>
+      <a href="https://cdn.jsdelivr.net/gh/NDKSMN/HORIGIPWeelMacDriver@main/docs/screenshots/logs.png"><img src="https://cdn.jsdelivr.net/gh/NDKSMN/HORIGIPWeelMacDriver@main/docs/screenshots/logs.png" alt="Logs tab" width="100%"></a>
       <br><sub><b>Logs</b> — driver + app logs with Copy Logs</sub>
     </td>
   </tr>
 </table>
 
 <p align="center">
-  <a href="docs/screenshots/detected.png"><img src="docs/screenshots/detected.png" alt="Wheel detected screen" width="60%"></a>
+  <a href="https://cdn.jsdelivr.net/gh/NDKSMN/HORIGIPWeelMacDriver@main/docs/screenshots/detected.png"><img src="https://cdn.jsdelivr.net/gh/NDKSMN/HORIGIPWeelMacDriver@main/docs/screenshots/detected.png" alt="Wheel detected screen" width="60%"></a>
   <br><sub><b>Setup</b> — the app detects the driver, then the wheel and its model</sub>
 </p>
 
@@ -405,7 +405,7 @@ HORIGIPWeelMacDriver/
 │   ├── daemon/                 # Boot helper LaunchDaemon (recommended)
 │   ├── helper/                 # wheel_config.c (libusb) + README
 │   └── setup_helper.sh         # Installs the boot helper
-├── docs/                       # Icon, banner, README badge and screenshots
+├── docs/                       # Icon, banner and screenshots
 ├── LICENSE                     # GNU General Public License v2.0
 ├── README.md
 └── .gitignore
