@@ -47,14 +47,14 @@
 
 ## Community
 
-Questions, test results, bug reports and team applications all happen on the **Wheel Driver MacOS Discord server**:
+Questions, test results, bug reports and team applications have a home on the **Wheel Driver MacOS Discord server**:
 
 **[Join the Discord server →](https://discord.gg/EqMHG4t8X2)**
 
 - **Testers wanted!** Tried the driver with another wheel? Post your results in the feedback forum.
 - **Need help?** Ask in general.
 - **Want to join the team?** Open a **Team Application** ticket in the tickets channel (code, docs, testing or design).
-- **Found a bug?** Report it in the feedback forum or open a [GitHub issue](https://github.com/NDKSMN/HORIGIPWeelMacDriver/issues).
+- **Found a bug?** Report it in the feedback forum or open a [GitHub issue](https://github.com/NDKSMN/HORIGIPWeelMacDriver/issues). Do not post serious security bugs in public — open a private ticket in the tickets channel on Discord.
 
 ---
 
@@ -469,7 +469,7 @@ Pull requests are welcome — clean code, small focused changes, no unrelated re
 3. Test with the wheel or `--demo` mode, and include logs/screenshots in the PR if useful.
 4. Open a pull request describing **why** the change exists and what you tested.
 
-Found a bug? Open an [issue](https://github.com/NDKSMN/HORIGIPWeelMacDriver/issues) with the output of **Copy Logs** from the app, or report it in the feedback forum on the [Discord server](https://discord.gg/EqMHG4t8X2).
+Found a bug? Report it in the feedback forum on the [Discord server](https://discord.gg/EqMHG4t8X2) or open an [issue](https://github.com/NDKSMN/HORIGIPWeelMacDriver/issues) with the output of **Copy Logs** from the app.
 
 **Testers and team members wanted:** if you own another wheel and want to help test, post the wheel model, USB ID and your results in the [Discord server](https://discord.gg/EqMHG4t8X2) (feedback forum) or open an [issue](https://github.com/NDKSMN/HORIGIPWeelMacDriver/issues). See [Wheel compatibility and testing](#wheel-compatibility-and-testing).
 
@@ -496,7 +496,7 @@ Commit trailers use the standard co-author format:
 Co-Authored-By: Freebuff <noreply@freebuff.com>
 ```
 
-GitHub's automatic contributor list only counts GitHub accounts. Freebuff is an AI coding agent and has no GitHub account of its own, so it is credited here in the README and as a co-author trailer on commits, not in the GitHub contributor list.
+GitHub's contributor list only counts accounts with a linked email; `noreply@freebuff.com` is not linked to a GitHub account, so Freebuff is credited here and in the commit trailer instead.
 
 ---
 
