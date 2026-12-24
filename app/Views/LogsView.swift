@@ -100,8 +100,10 @@ struct LogsView: View {
                         }
                         .buttonStyle(SecondaryButtonStyle())
                         .padding(10)
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
                     }
                 }
+                .animation(.easeOut(duration: 0.15), value: followTail)
                 .onPreferenceChange(LogBottomPreferenceKey.self) { value in
                     guard viewportHeight > 0 else { return }
                     if value.text != lastSeenText {

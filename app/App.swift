@@ -30,15 +30,16 @@ struct RootView: View {
     var body: some View {
         ZStack {
             Color(nsColor: .windowBackgroundColor).ignoresSafeArea()
-            Group {
+            ZStack {
                 if model.isReady {
                     MainView()
                         .transition(.opacity)
                 } else {
                     SetupView()
-                        .transition(.opacity)
+                        .transition(.opacity.combined(with: .scale(scale: 1.012)))
                 }
             }
+            .animation(.easeOut(duration: 0.22), value: model.isReady)
         }
         .onAppear { model.start() }
         .alert("HORIDriver Tool", isPresented: Binding(
@@ -69,9 +70,19 @@ struct MainView: View {
                 Rectangle()
                     .fill(Color.primary.opacity(0.08))
                     .frame(height: 1)
-                content
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color(nsColor: .windowBackgroundColor))
+                ZStack(alignment: .topLeading) {
+                    content
+                        .id(model.selectedTab)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .transition(.asymmetric(
+                            insertion: .opacity.combined(with: .offset(y: 4)),
+                            removal: .opacity
+                        ))
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(nsColor: .windowBackgroundColor))
+                .clipped()
+                .animation(.easeOut(duration: 0.18), value: model.selectedTab)
             }
         }
         .ignoresSafeArea(.container, edges: .top)
@@ -158,6 +169,7 @@ struct SidebarTabButton: View {
                     Circle()
                         .fill(Color.horiAccent)
                         .frame(width: 6, height: 6)
+                        .transition(.scale.combined(with: .opacity))
                 }
             }
             .padding(.horizontal, 11)
@@ -170,6 +182,8 @@ struct SidebarTabButton: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.15), value: selected)
+        .animation(.easeOut(duration: 0.15), value: hovering)
     }
 }
 
@@ -186,6 +200,7 @@ struct SidebarStatusCard: View {
                 Circle()
                     .fill(connected ? Color.horiGreen : Color.horiAmber)
                     .frame(width: 8, height: 8)
+                    .animation(.easeOut(duration: 0.25), value: connected)
                 Text(connected ? "Wheel connected" : "Wheel offline")
                     .font(.system(size: 11.5, weight: .semibold))
                 Spacer(minLength: 0)
@@ -239,6 +254,7 @@ struct TopBarView: View {
                           systemImage: model.copyFlash ? "checkmark" : "doc.on.doc")
                 }
                 .buttonStyle(SecondaryButtonStyle())
+                .animation(.easeOut(duration: 0.15), value: model.copyFlash)
             }
 
             if model.hasUnsavedChanges {
@@ -279,6 +295,8 @@ struct TopBarView: View {
                 WindowDragArea()
             }
         )
+        .animation(.easeOut(duration: 0.2), value: model.hasUnsavedChanges)
+        .animation(.easeOut(duration: 0.2), value: model.savedFlash)
     }
 }
 
@@ -297,10 +315,28 @@ struct SetupView: View {
                 }
                 .frame(height: 34)
                 Spacer()
-                content
+                ZStack {
+                    content
+                        .id(setupKey)
+                        .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                }
+                .animation(.easeOut(duration: 0.22), value: setupKey)
                 Spacer()
             }
             .padding(.horizontal, 28)
+        }
+    }
+
+    private var setupKey: String {
+        switch model.setupState {
+        case .checking: return "checking"
+        case .notInstalled: return "notInstalled"
+        case .updateRequired(let version): return "updateRequired-\(version)"
+        case .installing: return "installing"
+        case .restartRequired(let installed, let loaded): return "restartRequired-\(installed)-\(loaded ?? "")"
+        case .driverInstalledNoWheel(let installed): return "noWheel-\(installed)"
+        case .wheelDetected(let info): return "wheelDetected-\(info.model)-\(info.version)-\(info.usbID)"
+        case .ready: return "ready"
         }
     }
 

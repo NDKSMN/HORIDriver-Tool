@@ -127,6 +127,7 @@ struct TestView: View {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(color.opacity(0.28), lineWidth: 1)
         )
+        .animation(.easeOut(duration: 0.2), value: text)
     }
 
     // MARK: Calibration
@@ -190,6 +191,7 @@ struct TestView: View {
                 .foregroundStyle(.white)
                 .frame(width: 20, height: 20)
                 .background(Circle().fill(Color.horiAccent.opacity(enabled ? 1 : 0.35)))
+                .animation(.easeOut(duration: 0.15), value: enabled)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
                     .font(.system(size: 12, weight: .semibold))

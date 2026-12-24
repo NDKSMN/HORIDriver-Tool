@@ -74,6 +74,7 @@ struct LiveDot: View {
         Circle()
             .fill(active ? color : Color.primary.opacity(0.16))
             .frame(width: 9, height: 9)
+            .animation(.easeOut(duration: 0.2), value: active)
     }
 }
 
@@ -137,6 +138,7 @@ struct SteeringGauge: View {
                         .position(x: x, y: halfHeight)
                 }
                 .frame(width: w, height: geo.size.height)
+                .animation(.easeOut(duration: 0.08), value: outputNorm)
             }
             .frame(height: 28)
 
@@ -192,6 +194,7 @@ struct ControlChip: View {
                 .strokeBorder(active ? Color.horiAccent : Color.primary.opacity(0.08), lineWidth: 1)
         )
         .animation(.easeOut(duration: 0.08), value: active)
+        .animation(.easeOut(duration: 0.06), value: level)
     }
 }
 
@@ -210,6 +213,8 @@ struct PrimaryButtonStyle: ButtonStyle {
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
                     .fill(color.opacity(isEnabled ? (configuration.isPressed ? 0.78 : 1.0) : 0.35))
             )
+            .scaleEffect(configuration.isPressed ? 0.985 : 1)
+            .animation(.easeOut(duration: 0.08), value: configuration.isPressed)
             .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
     }
 }
@@ -231,6 +236,8 @@ struct SecondaryButtonStyle: ButtonStyle {
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
                     .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
             )
+            .scaleEffect(configuration.isPressed ? 0.985 : 1)
+            .animation(.easeOut(duration: 0.08), value: configuration.isPressed)
             .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
     }
 }
