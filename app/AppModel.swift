@@ -1,0 +1,622 @@
+import Foundation
+import AppKit
+
+enum Tab: String, CaseIterable, Identifiable {
+    case remap, sensitivity, test, logs
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .remap: return "Remap"
+        case .sensitivity: return "Sensitivity"
+        case .test: return "Test"
+        case .logs: return "Logs"
+        }
+    }
+    var subtitle: String {
+        switch self {
+        case .remap: return "Choose what each wheel button and pedal does"
+        case .sensitivity: return "Tune steering range, sensitivity and deadzone"
+        case .test: return "Test every button and check for stick drift"
+        case .logs: return "Driver and app logs, ready to copy"
+        }
+    }
+    var icon: String {
+        switch self {
+        case .remap: return "arrow.triangle.2.circlepath"
+        case .sensitivity: return "steeringwheel"
+        case .test: return "gauge"
+        case .logs: return "doc.plaintext"
+        }
+    }
+}
+
+enum SetupState: Equatable {
+    case checking
+    case notInstalled
+    case updateRequired(installed: String)
+    case installing
+    case restartRequired(installed: String, loadedVersion: String?)
+    case driverInstalledNoWheel(installed: String)
+    case wheelDetected(HORIInfo)
+    case ready
+}
+
+final class AppModel: NSObject, ObservableObject {
+    @Published var setupState: SetupState = .checking
+    @Published var selectedTab: Tab = .remap {
+        didSet {
+            if selectedTab == .logs && isReady {
+                refreshLogs()
+            }
+        }
+    }
+    @Published var config: HORIConfig = .default
+    @Published var savedConfig: HORIConfig = .default
+    @Published var live: HORIState = .zero
+    @Published var logText: String = ""
+    @Published var savedFlash = false
+    @Published var copyFlash = false
+    @Published var alertMessage: String?
+    @Published var busyInstalling = false
+
+    private(set) var info: HORIInfo?
+    let client = DriverClient()
+
+    private var didContinue = false
+    private var started = false
+    private var timer: Timer?
+    private var tickCount = 0
+    private var lastInstallCheck = Date.distantPast
+    private var cachedInstall: (installed: String?, loaded: String?) = (nil, nil)
+    private var installCheckInFlight = false
+    private var installCheckGeneration = 0
+    private var didAutoInstall = false
+    private var terminateObserver: NSObjectProtocol?
+    private var savedFlashWork: DispatchWorkItem?
+
+    var isReady: Bool {
+        if case .ready = setupState { return true }
+        return false
+    }
+
+    var hasUnsavedChanges: Bool {
+        isReady && !config.sameSettings(as: savedConfig)
+    }
+
+    var connectionIsLive: Bool {
+        isReady && (client.isOpen || demoMode)
+    }
+
+    /// Hidden preview mode (`--demo`) for UI checks without the driver.
+    let demoMode = CommandLine.arguments.contains("--demo")
+
+    // MARK: Lifecycle
+
+    func start() {
+        guard !started else { return }
+        started = true
+        if let i = CommandLine.arguments.firstIndex(of: "--tab"), i + 1 < CommandLine.arguments.count,
+           let tab = Tab(rawValue: CommandLine.arguments[i + 1]) {
+            selectedTab = tab
+        }
+        if demoMode {
+            AppLog.quiet = true
+            refreshSetup()
+        } else {
+            AppLog.setup()
+            AppLog.log("HORIDriver Tool launched")
+            // launchctl calls and bootstrap retries can take a second or two;
+            // keep them off the main thread so the first frame stays smooth.
+            DispatchQueue.global(qos: .utility).async {
+                BackgroundAgentInstaller.ensureInstalled()
+            }
+            observeTermination()
+            refreshSetup()
+        }
+        let t = Timer(timeInterval: 0.05, target: self, selector: #selector(tick), userInfo: nil, repeats: true)
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+    }
+
+    private func observeTermination() {
+        guard terminateObserver == nil else { return }
+        terminateObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.revertUnsavedPreviewOnQuit()
+        }
+    }
+
+    /// Live edits are applied to the driver as a preview.  If the app quits
+    /// without Save, put the saved settings back so the driver matches
+    /// config.json again (and the background agent has nothing to undo).
+    private func revertUnsavedPreviewOnQuit() {
+        guard isReady, !demoMode, hasUnsavedChanges, client.isOpen else { return }
+        if client.applyConfig(savedConfig) {
+            AppLog.log("Reverted unsaved preview on quit")
+        }
+        config = savedConfig
+        client.close()
+    }
+
+    @objc private func tick() {
+        tickCount += 1
+        if isReady {
+            pollState()
+            if selectedTab == .logs && tickCount % 30 == 0 {
+                refreshLogs()
+            }
+        } else if tickCount % 10 == 0 {
+            // Re-check every 0.5 s while waiting for the wheel or driver.
+            // The kext inspection itself runs off the main thread.
+            switch setupState {
+            case .notInstalled, .updateRequired, .driverInstalledNoWheel, .restartRequired, .checking, .wheelDetected:
+                refreshSetup()
+            default:
+                break
+            }
+        }
+    }
+
+    // MARK: Connection / setup
+
+    func refreshSetup() {
+        if demoMode {
+            let demoInfo = HORIInfo(flags: 1, vendorId: 0x0F0D, productId: 0x0152,
+                                    model: "HORI Racing Wheel Overdrive for Xbox Series X",
+                                    version: "1.0.0", configGeneration: 1, inputPackets: 0, logLength: 0)
+            info = demoInfo
+            if didContinue || CommandLine.arguments.contains("--skip-setup") {
+                didContinue = true
+                if !isReady {
+                    config = .default
+                    savedConfig = .default
+                    live = demoLive()
+                    setupState = .ready
+                    refreshLogs()
+                }
+            } else {
+                setupState = .wheelDetected(demoInfo)
+            }
+            return
+        }
+        if let info = client.openAndGetInfo() {
+            self.info = info
+            if didContinue {
+                if !isReady {
+                    restoreConfigForConnection()
+                    AppLog.log("Wheel connected: \(info.model) (driver \(info.version))")
+                    setupState = .ready
+                    refreshLogs()
+                }
+            } else {
+                // Only log and replace the setup screen when the wheel identity
+                // changes; inputPackets/logLength change constantly.
+                var sameWheel = false
+                if case .wheelDetected(let shown) = setupState {
+                    sameWheel = shown.model == info.model && shown.version == info.version &&
+                        shown.vendorId == info.vendorId && shown.productId == info.productId
+                }
+                if !sameWheel {
+                    AppLog.log("Wheel detected: \(info.model), driver \(info.version), USB \(info.usbID)")
+                    setupState = .wheelDetected(info)
+                }
+            }
+            return
+        }
+
+        if isReady && didContinue {
+            AppLog.log("Driver connection lost: \(client.lastError)")
+            live = .zero
+            // Leave the ready state right away so the 50 ms poll stops; the
+            // inspection below moves to the right setup screen.
+            setupState = .checking
+        }
+
+        refreshInstallState(force: false)
+    }
+
+    /// Check the installed/loaded kext off the main thread.  `kmutil showloaded`
+    /// takes about a second, so running it synchronously froze the UI every
+    /// few seconds on the setup screens.
+    private func refreshInstallState(force: Bool) {
+        if !force && Date().timeIntervalSince(lastInstallCheck) < 3.0 {
+            applyInspection(installed: cachedInstall.installed, loaded: cachedInstall.loaded)
+            return
+        }
+        guard !installCheckInFlight else { return }
+        installCheckInFlight = true
+        installCheckGeneration += 1
+        let generation = installCheckGeneration
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let installed = DriverInstall.installedVersion()
+            let loaded = installed != nil ? DriverInstall.loadedVersion() : nil
+            DispatchQueue.main.async {
+                guard let self = self, generation == self.installCheckGeneration else { return }
+                self.installCheckInFlight = false
+                self.lastInstallCheck = Date()
+                self.cachedInstall = (installed, loaded)
+                // The wheel may have come back, or an install may have started,
+                // while kmutil was running; never overwrite those states.
+                guard !self.demoMode, !self.client.isOpen, !self.busyInstalling else { return }
+                self.applyInspection(installed: installed, loaded: loaded)
+            }
+        }
+    }
+
+    private func applyInspection(installed: String?, loaded: String?) {
+        let next: SetupState
+        if let installed = installed {
+            if !DriverInstall.meetsMinimum(installed) {
+                // An old kext file must be replaced, even when it is not loaded
+                // yet (otherwise the app would ask for a restart forever).
+                next = .updateRequired(installed: installed)
+            } else if let loaded = loaded {
+                if loaded != installed {
+                    next = .restartRequired(installed: installed, loadedVersion: loaded)
+                } else {
+                    next = .driverInstalledNoWheel(installed: installed)
+                }
+            } else {
+                next = .restartRequired(installed: installed, loadedVersion: nil)
+            }
+        } else if let loaded = loaded, !DriverInstall.meetsMinimum(loaded) {
+            next = .updateRequired(installed: loaded)
+        } else {
+            next = .notInstalled
+        }
+        if setupState != next {
+            setupState = next
+        }
+        // First open from the DMG: install the kext bundled in the app right
+        // away (one admin prompt).  If the user cancels, the setup card with
+        // the Install Now? button stays so they can retry.
+        if next == .notInstalled, !didAutoInstall, !isReady, !busyInstalling,
+           DriverInstall.installSource() != nil {
+            didAutoInstall = true
+            installDriver()
+        }
+    }
+
+    func checkAgain() {
+        lastInstallCheck = .distantPast
+        installCheckInFlight = false
+        installCheckGeneration += 1
+        if !isReady { setupState = .checking }
+        refreshSetup()
+    }
+
+    func continueToApp() {
+        if !demoMode && client.openAndGetInfo() == nil {
+            refreshSetup()
+            return
+        }
+        didContinue = true
+        restoreConfigForConnection()
+        setupState = .ready
+        refreshLogs()
+    }
+
+    private func restoreConfigForConnection() {
+        if demoMode {
+            config = .default
+            savedConfig = .default
+            live = demoLive()
+            return
+        }
+        let current = client.getConfig() ?? .default
+        if let saved = SavedConfigStore.load() {
+            if !current.sameSettings(as: saved) {
+                _ = client.applyConfig(saved)
+            }
+            var c = saved
+            if let fresh = client.getConfig() { c.generation = fresh.generation }
+            config = c
+            savedConfig = saved
+            AppLog.log("Loaded saved settings: \(saved.summary)")
+        } else {
+            if SavedConfigStore.fileStamp() != nil {
+                AppLog.log("Saved config file exists but could not be read; using driver settings")
+            }
+            config = current
+            savedConfig = current
+        }
+        live = client.getState() ?? .zero
+    }
+
+    private func pollState() {
+        if demoMode {
+            live = demoLive()
+            return
+        }
+        guard let state = client.getState() else {
+            let err = client.lastError
+            AppLog.log("Lost connection to driver: \(err)")
+            client.close()
+            live = .zero
+            lastInstallCheck = .distantPast
+            installCheckInFlight = false
+            installCheckGeneration += 1
+            // Stop the fast poll at once; the setup screen appears as soon as
+            // the background kext inspection finishes.
+            setupState = .checking
+            refreshSetup()
+            return
+        }
+        live = state
+    }
+
+    // MARK: Config editing
+
+    func updateConfig(_ mutate: (inout HORIConfig) -> Void) {
+        var c = config
+        mutate(&c)
+        if c == config { return }
+        c.generation = config.generation
+        config = c
+        guard isReady, !demoMode else { return }
+        if !client.applyConfig(c) {
+            AppLog.log("Live preview apply failed: \(client.lastError)")
+        }
+    }
+
+    func setRemap(source: Control, destination: Int) {
+        guard source.rawValue < 17 else { return }
+        updateConfig { $0.remap[source.rawValue] = UInt8(clamping: destination) }
+    }
+
+    func resetAll() {
+        updateConfig { c in
+            let generation = c.generation
+            c = .default
+            c.generation = generation
+        }
+    }
+
+    func resetSteering() {
+        updateConfig { c in
+            c.rangeDeg = 900
+            c.sensitivity = 100
+            c.deadzonePct10 = 0
+        }
+    }
+
+    func resetCalibration() {
+        updateConfig { c in
+            c.steerCenter = 0
+            c.steerLeft = -32768
+            c.steerRight = 32767
+        }
+    }
+
+    // Calibration math uses Int so values near full lock can never overflow
+    // Int16 (raw is ±32767).  Center is clamped to ±30000 like the kext.
+
+    func zeroCenter() {
+        let raw = Int(live.rawSteer)
+        updateConfig { c in
+            let center = min(30000, max(-30000, raw))
+            c.steerCenter = Int16(center)
+            if Int(c.steerLeft) > center - 1000 {
+                c.steerLeft = Int16(clamping: max(-32768, center - 1000))
+            }
+            if Int(c.steerRight) < center + 1000 {
+                c.steerRight = Int16(clamping: min(32767, center + 1000))
+            }
+        }
+    }
+
+    func setLeftLock() {
+        let raw = Int(live.rawSteer)
+        updateConfig { c in
+            let center = Int(c.steerCenter)
+            let candidate = min(raw, center - 1000)
+            c.steerLeft = Int16(clamping: max(-32768, candidate))
+        }
+    }
+
+    func setRightLock() {
+        let raw = Int(live.rawSteer)
+        updateConfig { c in
+            let center = Int(c.steerCenter)
+            let candidate = max(raw, center + 1000)
+            c.steerRight = Int16(clamping: min(32767, candidate))
+        }
+    }
+
+    func save() {
+        guard isReady else { return }
+        if demoMode {
+            savedConfig = config
+            savedFlash = true
+            savedFlashWork?.cancel()
+            let work = DispatchWorkItem { [weak self] in self?.savedFlash = false }
+            savedFlashWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.8, execute: work)
+            return
+        }
+        guard client.setConfig(config) else {
+            let msg = "Could not save to the driver: \(client.lastError)"
+            AppLog.log(msg)
+            alertMessage = msg
+            return
+        }
+        // Re-read the config from the driver: the kext may clamp values (for
+        // example the calibration center), and that sanitized copy is what
+        // must be saved to disk and shown in the UI.
+        let fresh = client.getConfig() ?? config
+        config = fresh
+        savedConfig = fresh
+        guard SavedConfigStore.save(fresh) else {
+            let msg = "Saved to the driver, but the settings file could not be written. The settings will reset after a restart or re-plug."
+            AppLog.log("Saved settings to driver: \(fresh.summary) (config file write failed)")
+            alertMessage = msg
+            return
+        }
+        AppLog.log("Saved settings to driver: \(fresh.summary)")
+        savedFlash = true
+        savedFlashWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.savedFlash = false }
+        savedFlashWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8, execute: work)
+    }
+
+    // MARK: Logs
+
+    func refreshLogs() {
+        var driverLog = ""
+        if demoMode {
+            driverLog = demoDriverLog
+        } else if client.isOpen {
+            driverLog = client.getLog()
+        }
+        let appLog = demoMode ? demoAppLog : AppLog.readTail(maxBytes: 40000)
+        let d = driverLog.trimmingCharacters(in: .newlines)
+        let a = appLog.trimmingCharacters(in: .newlines)
+        logText = "===== DRIVER LOG (HORIGIPWheel kext) =====\n" +
+            (d.isEmpty ? "(no driver log)" : d) +
+            "\n\n===== APP LOG =====\n" +
+            (a.isEmpty ? "(no app log)" : a) + "\n"
+    }
+
+    func copyLogs() {
+        refreshLogs()
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(logText, forType: .string)
+        AppLog.log("Logs copied to clipboard (\(logText.count) characters)")
+        copyFlash = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.copyFlash = false }
+    }
+
+    func clearDriverLog() {
+        if demoMode { return }
+        _ = client.clearLog()
+        AppLog.log("Driver log cleared")
+        refreshLogs()
+    }
+
+    // MARK: Demo data (only used with --demo)
+
+    private func demoLive() -> HORIState {
+        let t = Date().timeIntervalSinceReferenceDate
+        let rawSteer = Int16(max(-32767, min(32767, 26000 * sin(t * 0.8))))
+        let rawGas = UInt16(max(0, min(1023, ((sin(t * 0.55) + 1) / 2 * 1023))))
+        let rawBrake = UInt16(max(0, min(1023, ((cos(t * 0.45) + 1) / 2 * 350))))
+        var gip: UInt16 = 0
+        if Int(t * 1.4) % 4 == 0 { gip |= 0x0010 }   // A
+        if Int(t * 0.9) % 5 == 0 { gip |= 0x0004 }   // Menu
+        if Int(t * 0.7) % 6 == 2 { gip |= 0x1000 }   // LB
+
+        var hidButtons: UInt16 = 0
+        let srcBits = gipToDemoBits(gip)
+        for c in Control.allCases where !c.isPedal && !c.isPedal {
+            let idx = c.rawValue
+            guard idx < srcBits.count, srcBits[idx] else { continue }
+            let dst = config.remap[idx]
+            if let dc = Control(rawValue: Int(dst)) {
+                if dc.xboxBit != 0 { hidButtons |= dc.xboxBit }
+            }
+        }
+        var hidLT: UInt8 = 0
+        var hidRT: UInt8 = 0
+        let btnL = UInt8(rawBrake >> 2)
+        let btnR = UInt8(rawGas >> 2)
+        func applyPedal(_ src: Int, _ value: UInt8, _ outL: inout UInt8, _ outR: inout UInt8) {
+            let dst = config.remap[src]
+            if let dc = Control(rawValue: Int(dst)) {
+                if dc.xboxBit != 0 {
+                    if value >= 128 { hidButtons |= dc.xboxBit }
+                } else if dc == .brake {
+                    outL = max(outL, value)
+                } else if dc == .gas {
+                    outR = max(outR, value)
+                }
+            }
+        }
+        applyPedal(Control.brake.rawValue, btnL, &hidLT, &hidRT)
+        applyPedal(Control.gas.rawValue, btnR, &hidLT, &hidRT)
+
+        let dz: Double = Double(config.deadzonePct10) / 1000.0
+        var norm = Double(rawSteer) / 32767.0
+        if abs(norm) <= dz { norm = 0 } else if dz > 0 { norm = (norm - (norm < 0 ? -dz : dz)) / (1 - dz) }
+        let scale = (900.0 / Double(max(1, config.rangeDeg))) * (Double(config.sensitivity) / 100.0)
+        let outLX = Int16(max(-32767, min(32767, norm * scale * 32767.0)))
+
+        return HORIState(
+            active: true, inputAgeMs: 14, inputPackets: UInt32(truncatingIfNeeded: UInt64(t * 50)) % 100000, gipButtons: gip,
+            rawSteer: rawSteer, rawLY: 0, rawRX: 0, rawRY: 0, rawBrake: rawBrake, rawGas: rawGas,
+            guidePressed: false, hidButtons: hidButtons, hidLT: hidLT, hidRT: hidRT,
+            outLX: outLX, outLY: 0, outRX: 0, outRY: 0,
+            configGeneration: config.generation, remapActive: !config.isDefault
+        )
+    }
+
+    private func gipToDemoBits(_ g: UInt16) -> [Bool] {
+        var bits = [Bool](repeating: false, count: Control.allCases.count)
+        for c in Control.allCases where c.gipBit != 0 {
+            bits[c.rawValue] = (g & c.gipBit) != 0
+        }
+        return bits
+    }
+
+    private let demoDriverLog = """
+    [   31.204] started (1.0.0)
+    [   31.318] device: HORI Racing Wheel Overdrive for Xbox Series X (USB 0f0d:0152)
+    [   31.320] interface opened, in=0x4a02(ep 82) out=0x4a01(ep 02) same=0 timer=1
+    [   31.451] announce received (initSent=0)
+    [   31.660] sending GIP startup: power on, LED on, security passed
+    [   31.842] emit 20 bytes -> rc=0x0 buf=1
+    [   64.905] config saved (gen 1): range=540 deg, sensitivity=100%, deadzone=0.0%, center=0, left=-32768, right=32767, remaps=1
+    """
+
+    private let demoAppLog = """
+    [2026-12-23 11:53:17.428] [app] HORIDriver Tool launched
+    [2026-12-23 11:53:18.922] [agent] Background agent started
+    [2026-12-23 11:53:21.015] [app] Wheel detected: HORI Racing Wheel Overdrive for Xbox Series X, driver 1.0.0, USB 0F0D:0152
+    [2026-12-23 11:53:24.380] [app] Saved settings to driver: range=540deg sens=100% deadzone=0.0% center=0 left=-32768 right=32767 remaps=1
+    """
+
+    // MARK: Install / restart
+
+    func installDriver() {
+        guard !busyInstalling else { return }
+        let source = DriverInstall.installSource()
+        AppLog.log("Installing driver (source: \(source ?? "not found"))")
+        guard let source = source else {
+            alertMessage = "HORIGIPWheel.kext was not found inside the app or on the Desktop."
+            return
+        }
+        busyInstalling = true
+        setupState = .installing
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let error = DriverInstall.install(source: source)
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.busyInstalling = false
+                self.lastInstallCheck = .distantPast
+                self.installCheckInFlight = false
+                self.installCheckGeneration += 1
+                if let error = error {
+                    AppLog.log("Install failed: \(error)")
+                    self.alertMessage = "Install failed: \(error)"
+                } else {
+                    AppLog.log("Driver installed from \(source)")
+                }
+                self.setupState = .checking
+                self.refreshSetup()
+            }
+        }
+    }
+
+    func restartMac() {
+        AppLog.log("Restart requested from app")
+        let script = "do shell script \"(sleep 1; /sbin/shutdown -r now) >/dev/null 2>&1 &\" with administrator privileges"
+        DispatchQueue.global().async {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+            p.arguments = ["-e", script]
+            try? p.run()
+            p.waitUntilExit()
+        }
+    }
+}
