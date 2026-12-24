@@ -1,0 +1,285 @@
+import SwiftUI
+import AppKit
+
+extension Color {
+    static let horiAccent = Color(red: 0.93, green: 0.22, blue: 0.17)
+    static let horiAccentSoft = Color(red: 0.93, green: 0.22, blue: 0.17).opacity(0.14)
+    static let horiGreen = Color(red: 0.22, green: 0.78, blue: 0.42)
+    static let horiAmber = Color(red: 0.98, green: 0.66, blue: 0.16)
+    static let horiBlue = Color(red: 0.30, green: 0.56, blue: 0.98)
+}
+
+struct CardView<Content: View>: View {
+    let padding: CGFloat
+    let content: Content
+
+    init(padding: CGFloat = 16, @ViewBuilder content: () -> Content) {
+        self.padding = padding
+        self.content = content()
+    }
+
+    var body: some View {
+        content
+            .padding(padding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(Color(nsColor: .controlBackgroundColor))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+            )
+    }
+}
+
+struct CardTitle: View {
+    let text: String
+    var icon: String? = nil
+
+    var body: some View {
+        HStack(spacing: 7) {
+            if let icon = icon {
+                Image(systemName: icon)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color.horiAccent)
+            }
+            Text(text)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.primary)
+        }
+    }
+}
+
+struct PillLabel: View {
+    let text: String
+    var color: Color = .horiAccent
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 12, weight: .semibold, design: .rounded))
+            .monospacedDigit()
+            .foregroundStyle(color)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 3)
+            .background(Capsule().fill(color.opacity(0.14)))
+    }
+}
+
+struct LiveDot: View {
+    let active: Bool
+    var color: Color = .horiAccent
+
+    var body: some View {
+        Circle()
+            .fill(active ? color : Color.primary.opacity(0.16))
+            .frame(width: 9, height: 9)
+    }
+}
+
+/// Draggable region for the hidden-title-bar window.
+struct WindowDragArea: NSViewRepresentable {
+    final class DragView: NSView {
+        override var mouseDownCanMoveWindow: Bool { true }
+        override func mouseDown(with event: NSEvent) {
+            window?.performDrag(with: event)
+        }
+    }
+
+    func makeNSView(context: Context) -> NSView {
+        DragView()
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {}
+}
+
+/// Horizontal steering gauge: -1 = full left, +1 = full right.
+struct SteeringGauge: View {
+    let outputNorm: Double
+    let rangeDeg: Int
+    var showScale: Bool = true
+
+    private func clamp(_ v: Double) -> Double { max(-1, min(1, v)) }
+
+    var body: some View {
+        VStack(spacing: 7) {
+            GeometryReader { geo in
+                let w = geo.size.width
+                let inset: CGFloat = 14
+                let usable = max(w - inset * 2, 1)
+                let center = w / 2
+                let x = center + CGFloat(clamp(outputNorm)) * usable / 2
+                let halfHeight = geo.size.height / 2
+
+                ZStack {
+                    Capsule()
+                        .fill(Color.primary.opacity(0.08))
+                        .frame(width: w, height: 10)
+
+                    Rectangle()
+                        .fill(Color.primary.opacity(0.22))
+                        .frame(width: 2, height: 20)
+                        .position(x: center, y: halfHeight)
+
+                    Capsule()
+                        .fill(
+                            LinearGradient(colors: [Color.horiAccent.opacity(0.65), Color.horiAccent],
+                                           startPoint: .leading, endPoint: .trailing)
+                        )
+                        .frame(width: max(abs(x - center), 0), height: 10)
+                        .position(x: (x + center) / 2, y: halfHeight)
+
+                    Circle()
+                        .fill(Color(nsColor: .controlBackgroundColor))
+                        .overlay(Circle().strokeBorder(Color.horiAccent, lineWidth: 3))
+                        .frame(width: 19, height: 19)
+                        .shadow(color: .black.opacity(0.22), radius: 2, y: 1)
+                        .position(x: x, y: halfHeight)
+                }
+                .frame(width: w, height: geo.size.height)
+            }
+            .frame(height: 28)
+
+            if showScale {
+                HStack {
+                    Text("-\(rangeDeg / 2)°")
+                    Spacer()
+                    Text("0°")
+                    Spacer()
+                    Text("+\(rangeDeg / 2)°")
+                }
+                .font(.system(size: 11, weight: .medium, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 4)
+            }
+        }
+    }
+}
+
+/// Small live button/control chip used in the Test tab.
+struct ControlChip: View {
+    let control: Control
+    let active: Bool
+    let level: Double
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color.primary.opacity(0.05))
+            GeometryReader { geo in
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color.horiAccent.opacity(active ? 0.85 : 0))
+                    .frame(width: max(0, geo.size.width * CGFloat(min(1, max(0, level)))))
+            }
+            HStack(spacing: 5) {
+                Text(control.shortTitle)
+                    .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                    .foregroundStyle(active ? .white : .primary)
+                Spacer(minLength: 0)
+                if control.isPedal {
+                    Text("\(Int((level * 100).rounded()))%")
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(active ? .white.opacity(0.95) : .secondary)
+                }
+            }
+            .padding(.horizontal, 8)
+        }
+        .frame(height: 30)
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(active ? Color.horiAccent : Color.primary.opacity(0.08), lineWidth: 1)
+        )
+        .animation(.easeOut(duration: 0.08), value: active)
+    }
+}
+
+/// Rounded primary / secondary button styles.
+struct PrimaryButtonStyle: ButtonStyle {
+    var color: Color = .horiAccent
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(color.opacity(isEnabled ? (configuration.isPressed ? 0.78 : 1.0) : 0.35))
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+    }
+}
+
+struct SecondaryButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 12.5, weight: .medium))
+            .foregroundStyle(.primary.opacity(isEnabled ? 1 : 0.45))
+            .padding(.horizontal, 13)
+            .padding(.vertical, 7)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(Color.primary.opacity(configuration.isPressed ? 0.12 : 0.06))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+    }
+}
+
+/// Minimal steering wheel: a curved rim line from left to right and one
+/// center spoke going down.  No top spoke, no hub box, no buttons.
+/// Matches the transparent app icon drawn by app/make_icon.swift.
+struct WheelGlyph: View {
+    var color: Color = .primary
+
+    var body: some View {
+        Canvas { context, size in
+            let s = min(size.width, size.height)
+            let k = s / 1024
+            let ox = (size.width - s) / 2
+            let oy = (size.height - s) / 2
+            func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+                CGPoint(x: ox + x * k, y: oy + y * k)
+            }
+            let stroke = 96 * k
+            let shading = GraphicsContext.Shading.color(color)
+            let style = StrokeStyle(lineWidth: stroke, lineCap: .round, lineJoin: .round)
+
+            // Rim: one curved stroke from left to right, like the top of a
+            // real wheel.  Angles: 0 = right, 90 = down, 180 = left, 270 = top.
+            var rim = Path()
+            rim.addArc(center: pt(512, 520), radius: 330 * k,
+                       startAngle: .radians(Double.pi * 0.78),
+                       endAngle: .radians(Double.pi * 2.22),
+                       clockwise: false)
+            context.stroke(rim, with: shading, style: style)
+
+            // Center spoke: one straight line going down from the rim top.
+            var spoke = Path()
+            spoke.move(to: pt(512, 190 + 48))
+            spoke.addLine(to: pt(512, 884 - 48))
+            context.stroke(spoke, with: shading, style: style)
+        }
+    }
+}
+
+/// Minimal steering wheel mark used in the sidebar and setup screen.
+/// Transparent background; uses the primary label color so it stays visible
+/// in light and dark mode.
+struct WheelMark: View {
+    var size: CGFloat = 68
+
+    var body: some View {
+        WheelGlyph(color: .primary)
+            .frame(width: size, height: size)
+    }
+}

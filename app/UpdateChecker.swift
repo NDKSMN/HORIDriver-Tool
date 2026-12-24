@@ -1,0 +1,595 @@
+import Foundation
+import AppKit
+
+/// Where the app looks for new releases.
+enum UpdateConfig {
+    static let owner = "NDKSMN"
+    static let repo = "HORIDriver-Tool"
+    static let checkInterval: TimeInterval = 4 * 60 * 60
+
+    static var releasesURL: URL {
+        if let override = ProcessInfo.processInfo.environment["HORIDRIVER_UPDATE_FEED"],
+           let url = URL(string: override) {
+            return url
+        }
+        return URL(string: "https://api.github.com/repos/\(owner)/\(repo)/releases/latest")!
+    }
+
+    static var isConfigured: Bool {
+        let hasRepo = owner != "REPLACE_OWNER" && !owner.isEmpty
+        let hasOverride = ProcessInfo.processInfo.environment["HORIDRIVER_UPDATE_FEED"] != nil
+        return hasRepo || hasOverride
+    }
+}
+
+struct ReleaseInfo: Equatable {
+    let version: String
+    let tag: String
+    let name: String
+    let notes: String
+    let assetURL: URL?
+    let assetName: String?
+    let htmlURL: URL?
+}
+
+struct UpdateState: Codable {
+    var lastCheck: Date?
+    var stagedVersion: String?
+    var installedVersion: String?
+    var lastAttemptVersion: String?
+    var lastAttemptAt: Date?
+}
+
+enum UpdateChecker {
+    static let appName = "HORIDriver Tool.app"
+    static let installedAppPath = "/Applications/HORIDriver Tool.app"
+    static let successMessage = "New updates are installed successfully! Please restart for changes to take effect."
+
+    static var supportDir: URL {
+        // HORIDRIVER_SUPPORT_DIR lets tests use an isolated state folder.
+        if let override = ProcessInfo.processInfo.environment["HORIDRIVER_SUPPORT_DIR"], !override.isEmpty {
+            return URL(fileURLWithPath: override, isDirectory: true)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/HORIDriverTool", isDirectory: true)
+    }
+    static var stateURL: URL { supportDir.appendingPathComponent("update_state.json") }
+    static var stagingDir: URL { supportDir.appendingPathComponent("Update", isDirectory: true) }
+    static var stagedAppURL: URL { stagingDir.appendingPathComponent(appName) }
+    static var stagedVersionURL: URL { stagingDir.appendingPathComponent("staged_version.txt") }
+    static var stagedZipURL: URL { stagingDir.appendingPathComponent("update.zip") }
+
+    // MARK: Versions
+
+    static var currentVersion: String {
+        let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        return normalize(v ?? "1.0.0")
+    }
+
+    static func normalize(_ version: String) -> String {
+        var v = version.trimmingCharacters(in: .whitespacesAndNewlines)
+        if v.lowercased().hasPrefix("v") { v.removeFirst() }
+        return v.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private struct VersionParts {
+        var numbers: [Int]
+        var prerelease: Bool
+    }
+
+    /// Parse "1.2.3", "v1.2", "1.2.3-rc1", "1.2.3rc1" or "1.2.3+build".
+    /// The leading digits of each dot-separated part count; a trailing
+    /// non-digit suffix marks a pre-release, which sorts before the plain
+    /// version.  Build metadata (after '+') is ignored.  Huge numbers clamp
+    /// to Int.max instead of overflowing.
+    private static func parseVersionParts(_ version: String) -> VersionParts {
+        var v = normalize(version)
+        if let plus = v.firstIndex(of: "+") { v = String(v[..<plus]) }
+        guard !v.isEmpty else { return VersionParts(numbers: [], prerelease: false) }
+        var numbers: [Int] = []
+        var prerelease = false
+        for rawPart in v.split(separator: ".", omittingEmptySubsequences: false) {
+            let part = String(rawPart)
+            let digits = part.prefix { $0.isASCII && $0.isNumber }
+            if digits.count < part.count { prerelease = true }
+            let significant = digits.drop { $0 == "0" }
+            if significant.isEmpty {
+                numbers.append(0)
+            } else if significant.count > 18 {
+                numbers.append(Int.max)
+            } else {
+                numbers.append(Int(significant) ?? Int.max)
+            }
+        }
+        return VersionParts(numbers: numbers, prerelease: prerelease)
+    }
+
+    static func compareVersions(_ a: String, _ b: String) -> Int {
+        let pa = parseVersionParts(a)
+        let pb = parseVersionParts(b)
+        for i in 0..<max(pa.numbers.count, pb.numbers.count) {
+            let x = i < pa.numbers.count ? pa.numbers[i] : 0
+            let y = i < pb.numbers.count ? pb.numbers[i] : 0
+            if x != y { return x < y ? -1 : 1 }
+        }
+        if pa.prerelease != pb.prerelease { return pa.prerelease ? -1 : 1 }
+        return 0
+    }
+
+    static func isNewer(_ candidate: String, than current: String) -> Bool {
+        compareVersions(candidate, current) > 0
+    }
+
+    // MARK: State file
+
+    static func loadState() -> UpdateState {
+        guard let data = try? Data(contentsOf: stateURL) else { return UpdateState() }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return (try? decoder.decode(UpdateState.self, from: data)) ?? UpdateState()
+    }
+
+    static func saveState(_ state: UpdateState) {
+        do {
+            try FileManager.default.createDirectory(at: supportDir, withIntermediateDirectories: true)
+            let enc = JSONEncoder()
+            enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+            enc.dateEncodingStrategy = .iso8601
+            let data = try enc.encode(state)
+            try data.write(to: stateURL, options: .atomic)
+        } catch {
+            AppLog.log("Could not save update state: \(error.localizedDescription)", source: "agent")
+        }
+    }
+
+    // MARK: GitHub release feed
+
+    static func parseRelease(_ data: Data) -> ReleaseInfo? {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let tag = json["tag_name"] as? String else { return nil }
+        let version = normalize(tag)
+        guard !version.isEmpty else { return nil }
+        let assets = json["assets"] as? [[String: Any]] ?? []
+        var chosen: [String: Any]?
+        for asset in assets {
+            let name = (asset["name"] as? String ?? "").lowercased()
+            if name.hasSuffix(".zip") && (name.contains("horidriver") || name.contains("tool")) && !name.contains("kext") {
+                chosen = asset
+                break
+            }
+        }
+        if chosen == nil {
+            chosen = assets.first { asset in
+                let name = (asset["name"] as? String ?? "").lowercased()
+                return name.hasSuffix(".zip") && !name.contains("kext")
+            }
+        }
+        let assetURL = (chosen?["browser_download_url"] as? String).flatMap { URL(string: $0) }
+        let htmlURL = (json["html_url"] as? String).flatMap { URL(string: $0) }
+        return ReleaseInfo(
+            version: version,
+            tag: tag,
+            name: json["name"] as? String ?? tag,
+            notes: json["body"] as? String ?? "",
+            assetURL: assetURL,
+            assetName: chosen?["name"] as? String,
+            htmlURL: htmlURL
+        )
+    }
+
+    static func fetchLatestRelease() -> ReleaseInfo? {
+        let url = UpdateConfig.releasesURL
+        if url.isFileURL {
+            guard let data = try? Data(contentsOf: url) else { return nil }
+            return parseRelease(data)
+        }
+        var request = URLRequest(url: url, timeoutInterval: 20)
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        request.setValue("HORIDriverTool/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+
+        let semaphore = DispatchSemaphore(value: 0)
+        var result: ReleaseInfo?
+        let task = URLSession.shared.dataTask(with: request) { data, response, _ in
+            defer { semaphore.signal() }
+            guard let data = data,
+                  let http = response as? HTTPURLResponse,
+                  (200..<300).contains(http.statusCode) else { return }
+            result = parseRelease(data)
+        }
+        task.resume()
+        _ = semaphore.wait(timeout: .now() + 25)
+        return result
+    }
+
+    // MARK: Download + staging
+
+    static func clearStaging() {
+        try? FileManager.default.removeItem(at: stagingDir)
+    }
+
+    /// Download the release zip and unpack the app into the staging folder.
+    /// `allowSameAsCurrent` lets a kext-only update reuse an app whose version
+    /// already equals the running app version.
+    /// Returns nil on success, or an error text.
+    static func downloadAndStage(_ release: ReleaseInfo, allowSameAsCurrent: Bool = false) -> String? {
+        guard let assetURL = release.assetURL else { return "the release has no .zip asset" }
+        AppLog.log("Downloading update \(release.version) from \(assetURL.absoluteString)", source: "agent")
+        do {
+            try FileManager.default.createDirectory(at: stagingDir, withIntermediateDirectories: true)
+        } catch {
+            return "cannot create staging folder: \(error.localizedDescription)"
+        }
+
+        // Any failure from here on removes the staging folder so partial
+        // downloads or broken app bundles never linger.
+        var succeeded = false
+        defer { if !succeeded { clearStaging() } }
+
+        // Remove any older staged files.
+        for name in [appName, "update.zip", "staged_version.txt"] {
+            try? FileManager.default.removeItem(at: stagingDir.appendingPathComponent(name))
+        }
+
+        let zipURL = stagedZipURL
+        if assetURL.isFileURL {
+            do {
+                try FileManager.default.copyItem(at: assetURL, to: zipURL)
+            } catch {
+                return "cannot copy update zip: \(error.localizedDescription)"
+            }
+        } else {
+            let semaphore = DispatchSemaphore(value: 0)
+            var downloadError: String?
+            let task = URLSession.shared.downloadTask(with: assetURL) { tempURL, response, error in
+                defer { semaphore.signal() }
+                if let error = error {
+                    downloadError = error.localizedDescription
+                    return
+                }
+                guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                    downloadError = "server returned \((response as? HTTPURLResponse)?.statusCode ?? 0)"
+                    return
+                }
+                guard let tempURL = tempURL else {
+                    downloadError = "no downloaded file"
+                    return
+                }
+                do {
+                    try? FileManager.default.removeItem(at: zipURL)
+                    try FileManager.default.moveItem(at: tempURL, to: zipURL)
+                } catch {
+                    downloadError = "cannot store update zip: \(error.localizedDescription)"
+                }
+            }
+            task.resume()
+            _ = semaphore.wait(timeout: .now() + 600)
+            if let error = downloadError { return "download failed: \(error)" }
+        }
+
+        let unzip = Process()
+        unzip.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        unzip.arguments = ["-x", "-k", zipURL.path, stagingDir.path]
+        let pipe = Pipe()
+        unzip.standardOutput = pipe
+        unzip.standardError = pipe
+        do {
+            try unzip.run()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            unzip.waitUntilExit()
+            if unzip.terminationStatus != 0 {
+                let msg = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+                return "could not unpack update: \(msg.isEmpty ? "ditto failed" : msg)"
+            }
+        } catch {
+            return "could not run ditto: \(error.localizedDescription)"
+        }
+
+        let plistPath = stagedAppURL.appendingPathComponent("Contents/Info.plist").path
+        guard let plistData = FileManager.default.contents(atPath: plistPath),
+              let plist = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any],
+              let stagedVersion = (plist["CFBundleShortVersionString"] as? String) else {
+            return "the downloaded update does not contain \(appName) (expected HORIDriver Tool.app at the top of the zip)"
+        }
+        guard compareVersions(stagedVersion, release.version) == 0 else {
+            return "the downloaded app version \(stagedVersion) does not match release \(release.version)"
+        }
+        guard isNewer(stagedVersion, than: currentVersion) || allowSameAsCurrent else {
+            return "the downloaded app version \(stagedVersion) is not newer than \(currentVersion)"
+        }
+        let kextInfoPath = stagedAppURL.appendingPathComponent("Contents/Resources/HORIGIPWheel.kext/Contents/Info.plist").path
+        guard let kextData = FileManager.default.contents(atPath: kextInfoPath),
+              let kextPlist = try? PropertyListSerialization.propertyList(from: kextData, options: [], format: nil) as? [String: Any],
+              let kextVersion = (kextPlist["CFBundleShortVersionString"] as? String) else {
+            return "the downloaded app does not include HORIGIPWheel.kext"
+        }
+        guard compareVersions(kextVersion, release.version) == 0 else {
+            return "the bundled kext version \(kextVersion) does not match release \(release.version)"
+        }
+        do {
+            try stagedVersion.write(to: stagedVersionURL, atomically: true, encoding: .utf8)
+        } catch {
+            return "could not record the staged update version: \(error.localizedDescription)"
+        }
+        try? FileManager.default.removeItem(at: zipURL)
+        succeeded = true
+        AppLog.log("Update \(stagedVersion) (kext \(kextVersion)) downloaded and staged in \(stagingDir.path)", source: "agent")
+        return nil
+    }
+
+    static func stagedVersion() -> String? {
+        guard FileManager.default.fileExists(atPath: stagedAppURL.path) else { return nil }
+        guard let raw = try? String(contentsOf: stagedVersionURL, encoding: .utf8) else { return nil }
+        let version = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return version.isEmpty ? nil : version
+    }
+
+    // MARK: Privileged install + restart
+
+    static func shellQuote(_ s: String) -> String {
+        "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
+    /// Escape text for use inside an AppleScript double-quoted string literal.
+    static func appleScriptLiteral(_ text: String) -> String {
+        "\"" + text
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+            + "\""
+    }
+
+    /// Write a temporary root shell script with owner-only permissions.
+    static func writePrivateScript(_ script: String, to path: String) throws {
+        try script.write(toFile: path, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: path)
+    }
+
+    /// Script that replaces the installed app + kext from the staging folder.
+    /// It does NOT restart the Mac: the agent shows the restart message after
+    /// this succeeds and restarts only if the user clicks "Restart Now".
+    /// Run as root through osascript.
+    static func makeInstallScript() -> String {
+        let newApp = stagedAppURL.path
+        let dstApp = installedAppPath
+        return """
+        #!/bin/bash
+        set -u
+        NEWAPP=\(shellQuote(newApp))
+        APP=\(shellQuote(dstApp))
+        KEXT="$APP/Contents/Resources/HORIGIPWheel.kext"
+        if [ ! -d "$NEWAPP" ]; then echo "staged app missing"; exit 20; fi
+        # Stop the window app so the bundle can be replaced.  Keep the
+        # background agent (--background-agent) alive: it shows the message.
+        for pid in $(/usr/bin/pgrep -x HORIDriverTool 2>/dev/null); do
+            ARGS=$(/bin/ps -p "$pid" -o args= 2>/dev/null || true)
+            case "$ARGS" in
+                *--background-agent*) ;;
+                *) /bin/kill "$pid" 2>/dev/null || true ;;
+            esac
+        done
+        /bin/sleep 1
+        /bin/rm -rf "$APP" || exit 21
+        /usr/bin/ditto "$NEWAPP" "$APP" || exit 22
+        /usr/sbin/chown -R root:wheel "$APP" || exit 23
+        /bin/chmod -R 755 "$APP" || exit 24
+        if [ -d "$KEXT" ]; then
+            /bin/rm -rf /Library/Extensions/HORIGIPWheel.kext || exit 25
+            /bin/cp -R "$KEXT" /Library/Extensions/HORIGIPWheel.kext || exit 26
+            /usr/sbin/chown -R root:wheel /Library/Extensions/HORIGIPWheel.kext || exit 27
+            /bin/chmod -R 755 /Library/Extensions/HORIGIPWheel.kext || exit 28
+            /usr/bin/kmutil load -z -p /Library/Extensions/HORIGIPWheel.kext 2>&1 || true
+        fi
+        /bin/rm -rf \(shellQuote(stagingDir.path)) 2>/dev/null || true
+        echo "install-ok"
+        exit 0
+        """
+    }
+
+    /// Run osascript with a timeout so an ignored password prompt can never
+    /// block the worker forever.  Returns (status, output); status -1 means
+    /// launch failure or timeout.
+    private static func runAppleScriptProcess(_ script: String, timeout: TimeInterval) -> (status: Int32, output: String) {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        process.arguments = ["-e", script]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+        do {
+            try process.run()
+        } catch {
+            return (-1, "could not run osascript: \(error.localizedDescription)")
+        }
+        let semaphore = DispatchSemaphore(value: 0)
+        var output = ""
+        var status: Int32 = -1
+        DispatchQueue.global(qos: .userInitiated).async {
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            output = String(decoding: data, as: UTF8.self)
+            status = process.terminationStatus
+            semaphore.signal()
+        }
+        if semaphore.wait(timeout: .now() + timeout) == .timedOut {
+            process.terminate()
+            if semaphore.wait(timeout: .now() + 5) == .timedOut {
+                kill(process.processIdentifier, SIGKILL)
+                _ = semaphore.wait(timeout: .now() + 2)
+            }
+            return (-1, "timed out after \(Int(timeout)) seconds")
+        }
+        return (status, output)
+    }
+
+    /// Install the staged app + kext through one admin prompt.  Returns true
+    /// only when the script finished and printed "install-ok".  The prompt is
+    /// given up to 5 minutes; after that the worker keeps running.
+    static func installStaged() -> Bool {
+        let scriptPath = NSTemporaryDirectory() + "horidriver_update_\(getpid()).sh"
+        do {
+            try writePrivateScript(makeInstallScript(), to: scriptPath)
+        } catch {
+            AppLog.log("Could not write update script: \(error.localizedDescription)", source: "agent")
+            return false
+        }
+        defer { try? FileManager.default.removeItem(atPath: scriptPath) }
+        let shellCommand = "/bin/bash " + shellQuote(scriptPath) + " 2>&1"
+        let appleScript = "do shell script \(appleScriptLiteral(shellCommand)) with administrator privileges"
+        let result = runAppleScriptProcess(appleScript, timeout: 300)
+        let out = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
+        AppLog.log("Update install output (status \(result.status)): \(out.isEmpty ? "(none)" : out)", source: "agent")
+        return result.status == 0 && out.contains("install-ok")
+    }
+
+    /// Restart the Mac after an update (asks for the admin password once more).
+    static func restartNow() {
+        let script = "do shell script \"(sleep 1; /sbin/shutdown -r now) >/dev/null 2>&1 &\" with administrator privileges"
+        let result = runAppleScriptProcess(script, timeout: 120)
+        let out = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
+        AppLog.log("Restart after update requested (status \(result.status)\(out.isEmpty ? "" : ": \(out)"))", source: "agent")
+    }
+}
+
+/// Runs inside the background agent: checks GitHub every 4 hours, downloads a
+/// newer app + kext in the background, installs both with one admin prompt and
+/// tells the user to restart.  Runs at login with no window.
+enum UpdateAgent {
+    static func runAppleScriptDialog(message: String, buttons: [String], defaultButton: Int = 2) -> String? {
+        let escaped = message
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+        let buttonList = buttons.map { "\"\($0)\"" }.joined(separator: ", ")
+        let def = max(1, min(defaultButton, buttons.count))
+        let script = "display dialog \"\(escaped)\" buttons {\(buttonList)} default button \(def) with title \"HORIDriver Tool\" with icon note giving up after 120"
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        process.arguments = ["-e", script]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+        } catch {
+            return nil
+        }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        let out = String(decoding: data, as: UTF8.self)
+        guard let range = out.range(of: "button returned:") else { return nil }
+        let tail = out[range.upperBound...]
+        let value = (tail.split(separator: ",").first.map(String.init) ?? String(tail))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
+    }
+
+    /// Called often (every ~2 s) by the background agent.  It only does work
+    /// when a 4-hour check is due or a downloaded update is waiting to install.
+    static func tickIfDue() {
+        guard UpdateConfig.isConfigured else { return }
+        var state = UpdateChecker.loadState()
+        let now = Date()
+
+        // Drop a staged update only when it is obsolete: older than the running
+        // app, already installed (pending restart), or already active for both
+        // app and kext.  A staged kext-only update (same app version) is kept.
+        if let staged = UpdateChecker.stagedVersion() {
+            let installedKext = DriverInstall.installedVersion()
+            let appAtOrAbove = UpdateChecker.compareVersions(UpdateChecker.currentVersion, staged) >= 0
+            let kextAtOrAbove = installedKext.map { UpdateChecker.compareVersions($0, staged) >= 0 } ?? false
+            let obsolete = UpdateChecker.compareVersions(staged, UpdateChecker.currentVersion) < 0
+                || state.installedVersion == staged
+                || (appAtOrAbove && kextAtOrAbove)
+            if obsolete {
+                UpdateChecker.clearStaging()
+                state.stagedVersion = nil
+                UpdateChecker.saveState(state)
+            }
+        }
+
+        // An update that is already downloaded (for example the agent quit
+        // before the admin prompt finished): install it without downloading again.
+        if let staged = UpdateChecker.stagedVersion(), state.installedVersion != staged {
+            let waitOver = state.lastAttemptVersion != staged ||
+                (state.lastAttemptAt.map { now.timeIntervalSince($0) > 30 * 60 } ?? true)
+            if waitOver {
+                if install(staged: staged, state: &state) { return }
+            }
+        }
+
+        // 4-hour release check.
+        if let last = state.lastCheck, now.timeIntervalSince(last) < UpdateConfig.checkInterval {
+            return
+        }
+        state.lastCheck = now
+        UpdateChecker.saveState(state)
+
+        guard let release = UpdateChecker.fetchLatestRelease() else {
+            AppLog.log("Update check: could not read the release feed; retrying in 15 minutes", source: "agent")
+            // Try again sooner than 4 hours when the network or GitHub is down.
+            state.lastCheck = now.addingTimeInterval(15 * 60 - UpdateConfig.checkInterval)
+            UpdateChecker.saveState(state)
+            return
+        }
+
+        let installedKext = DriverInstall.installedVersion()
+        let appNeeds = UpdateChecker.isNewer(release.version, than: UpdateChecker.currentVersion)
+        let kextNeeds = installedKext.map { UpdateChecker.isNewer(release.version, than: $0) } ?? false
+        AppLog.log("Update check: app \(UpdateChecker.currentVersion), kext \(installedKext ?? "not installed"), latest \(release.version)", source: "agent")
+
+        guard appNeeds || kextNeeds else { return }
+        if state.installedVersion == release.version && !kextNeeds {
+            AppLog.log("Update \(release.version) is installed and waits for a restart", source: "agent")
+            return
+        }
+
+        AppLog.log("Update \(release.version) found (app: \(appNeeds), kext: \(kextNeeds)); downloading", source: "agent")
+        var staged = UpdateChecker.stagedVersion()
+        if staged == nil || UpdateChecker.compareVersions(staged!, release.version) != 0 {
+            UpdateChecker.clearStaging()
+            state.stagedVersion = nil
+            UpdateChecker.saveState(state)
+            if let error = UpdateChecker.downloadAndStage(release, allowSameAsCurrent: !appNeeds) {
+                AppLog.log("Update \(release.version) download failed: \(error)", source: "agent")
+                return
+            }
+            staged = UpdateChecker.stagedVersion()
+            state.stagedVersion = staged
+            UpdateChecker.saveState(state)
+        }
+        guard let ready = staged else { return }
+        _ = install(staged: ready, state: &state)
+    }
+
+    /// Install the staged update, save the pending-restart state and show the
+    /// restart message.  Returns true when the install succeeded.
+    private static func install(staged: String, state: inout UpdateState) -> Bool {
+        if UpdateChecker.installStaged() {
+            // The install script also removes staging; do it here too so a
+            // failed cleanup can never leave a staged copy behind.
+            UpdateChecker.clearStaging()
+            state.installedVersion = staged
+            state.stagedVersion = nil
+            state.lastAttemptVersion = nil
+            state.lastAttemptAt = nil
+            UpdateChecker.saveState(state)
+            AppLog.log("Update \(staged) installed; restart pending", source: "agent")
+            let answer = runAppleScriptDialog(
+                message: UpdateChecker.successMessage,
+                buttons: ["Later", "Restart Now"],
+                defaultButton: 2
+            )
+            if answer == "Restart Now" {
+                UpdateChecker.restartNow()
+            } else {
+                AppLog.log("Restart postponed by user after installing \(staged)", source: "agent")
+            }
+            return true
+        }
+        UpdateChecker.clearStaging()
+        state.stagedVersion = nil
+        state.lastAttemptVersion = staged
+        state.lastAttemptAt = Date()
+        UpdateChecker.saveState(state)
+        AppLog.log("Update \(staged) was not installed (cancelled or failed); retrying on the next check", source: "agent")
+        return false
+    }
+}

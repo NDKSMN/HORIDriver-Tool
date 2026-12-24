@@ -1,0 +1,148 @@
+import SwiftUI
+
+private struct LogBottomPreference: Equatable {
+    var y: CGFloat
+    var text: String
+}
+
+private struct LogBottomPreferenceKey: PreferenceKey {
+    static var defaultValue = LogBottomPreference(y: 0, text: "")
+    static func reduce(value: inout LogBottomPreference, nextValue: () -> LogBottomPreference) {
+        value = nextValue()
+    }
+}
+
+struct LogsView: View {
+    @EnvironmentObject var model: AppModel
+
+    @State private var followTail = true
+    @State private var autoScrolling = false
+    @State private var viewportHeight: CGFloat = 0
+    @State private var lastSeenText: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                CardTitle(text: "Driver + App log", icon: "doc.plaintext")
+                Spacer()
+                Text("\(lineCount) lines")
+                    .font(.system(size: 11, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                Button {
+                    model.refreshLogs()
+                } label: {
+                    Label("Refresh", systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(SecondaryButtonStyle())
+                Button {
+                    model.clearDriverLog()
+                } label: {
+                    Label("Clear driver log", systemImage: "trash")
+                }
+                .buttonStyle(SecondaryButtonStyle())
+            }
+
+            ScrollViewReader { proxy in
+                ScrollView {
+                    Text(model.logText.isEmpty ? "Loading logs…" : model.logText)
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundStyle(Color.primary.opacity(0.9))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(14)
+                    Color.clear
+                        .frame(height: 1)
+                        .id("logBottom")
+                        .background(
+                            GeometryReader { geo in
+                                Color.clear.preference(
+                                    key: LogBottomPreferenceKey.self,
+                                    value: LogBottomPreference(
+                                        y: geo.frame(in: .named("logScroll")).maxY,
+                                        text: model.logText
+                                    )
+                                )
+                            }
+                        )
+                }
+                .coordinateSpace(name: "logScroll")
+                .background(
+                    GeometryReader { geo in
+                        Color.clear
+                            .onAppear { viewportHeight = geo.size.height }
+                            .onChange(of: geo.size.height) { _, height in
+                                viewportHeight = height
+                            }
+                    }
+                )
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color(nsColor: .textBackgroundColor).opacity(0.65))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                )
+                .overlay(alignment: .bottomTrailing) {
+                    if !followTail {
+                        Button {
+                            followTail = true
+                            autoScrolling = true
+                            withAnimation(.easeOut(duration: 0.15)) {
+                                proxy.scrollTo("logBottom", anchor: .bottom)
+                            }
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                                autoScrolling = false
+                            }
+                        } label: {
+                            Label("Jump to latest", systemImage: "arrow.down.to.line")
+                        }
+                        .buttonStyle(SecondaryButtonStyle())
+                        .padding(10)
+                    }
+                }
+                .onPreferenceChange(LogBottomPreferenceKey.self) { value in
+                    guard viewportHeight > 0 else { return }
+                    if value.text != lastSeenText {
+                        // New log text arrived.  Auto-scroll only when the user
+                        // was following the tail (at/near the bottom); never
+                        // yank a scrolled-up reader back down.
+                        lastSeenText = value.text
+                        if followTail {
+                            autoScrolling = true
+                            DispatchQueue.main.async {
+                                proxy.scrollTo("logBottom", anchor: .bottom)
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                                    autoScrolling = false
+                                }
+                            }
+                        }
+                    } else if !autoScrolling {
+                        // Same text: the sentinel moved because the user
+                        // scrolled or the window resized.
+                        let atBottom = value.y <= viewportHeight + 24
+                        if atBottom != followTail {
+                            followTail = atBottom
+                        }
+                    }
+                }
+                .onAppear {
+                    followTail = true
+                    model.refreshLogs()
+                }
+            }
+
+            Text("The same log is saved at ~/Library/Logs/HORIDriverTool.log. The driver part shows why the wheel started, stopped or recovered. Use Copy Logs at the top right to share it.")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(22)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private var lineCount: Int {
+        model.logText.isEmpty ? 0 : model.logText.split(separator: "\n", omittingEmptySubsequences: false).count
+    }
+}
