@@ -235,8 +235,9 @@ struct SecondaryButtonStyle: ButtonStyle {
     }
 }
 
-/// Minimal steering wheel: a curved rim line from left to right and one
-/// center spoke going down.  No top spoke, no hub box, no buttons.
+/// Minimal steering wheel: a full circle rim, one straight line across
+/// (left to right) and one line going down from the center to the bottom.
+/// No top spoke, no hub box, no buttons.
 /// Matches the transparent app icon drawn by app/make_icon.swift.
 struct WheelGlyph: View {
     var color: Color = .primary
@@ -250,24 +251,26 @@ struct WheelGlyph: View {
             func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
                 CGPoint(x: ox + x * k, y: oy + y * k)
             }
-            let stroke = 96 * k
+            let stroke = 92 * k
             let shading = GraphicsContext.Shading.color(color)
             let style = StrokeStyle(lineWidth: stroke, lineCap: .round, lineJoin: .round)
 
-            // Rim: one curved stroke from left to right, like the top of a
-            // real wheel.  Angles: 0 = right, 90 = down, 180 = left, 270 = top.
-            var rim = Path()
-            rim.addArc(center: pt(512, 520), radius: 330 * k,
-                       startAngle: .radians(Double.pi * 0.78),
-                       endAngle: .radians(Double.pi * 2.22),
-                       clockwise: false)
+            // Rim: a full circle.
+            let rim = Path(ellipseIn: CGRect(x: ox + (512 - 330) * k, y: oy + (512 - 330) * k,
+                                             width: 660 * k, height: 660 * k))
             context.stroke(rim, with: shading, style: style)
 
-            // Center spoke: one straight line going down from the rim top.
-            var spoke = Path()
-            spoke.move(to: pt(512, 190 + 48))
-            spoke.addLine(to: pt(512, 884 - 48))
-            context.stroke(spoke, with: shading, style: style)
+            // One straight line across, left to right through the center.
+            var across = Path()
+            across.move(to: pt(512 - 330, 512))
+            across.addLine(to: pt(512 + 330, 512))
+            context.stroke(across, with: shading, style: style)
+
+            // One straight line going down from the center to the bottom rim.
+            var down = Path()
+            down.move(to: pt(512, 512))
+            down.addLine(to: pt(512, 512 + 330))
+            context.stroke(down, with: shading, style: style)
         }
     }
 }

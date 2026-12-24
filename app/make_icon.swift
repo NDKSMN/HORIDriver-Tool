@@ -1,6 +1,7 @@
-// Draws the HORIDriver Tool app icon: a minimal black steering wheel on a
+// Draws the HORIDriver Tool app icon: a normal black steering wheel on a
 // transparent background.  Nothing else: no tile, no hub box, no buttons.
-// Only a curved rim line from left to right and a center spoke going down.
+// Full circle rim, one straight line across (left to right) and one line
+// going down from the center to the bottom of the circle (no line going up).
 // Usage: swiftc -O make_icon.swift -o make_icon && ./make_icon AppIcon-1024.png
 import Foundation
 import CoreGraphics
@@ -25,28 +26,28 @@ ctx.scaleBy(x: 1, y: -1)
 ctx.setShouldAntialias(true)
 
 let black = CGColor(red: 0, green: 0, blue: 0, alpha: 1)
-let stroke: CGFloat = 96
+let stroke: CGFloat = 92
 ctx.setStrokeColor(black)
 ctx.setLineWidth(stroke)
 ctx.setLineCap(.round)
 ctx.setLineJoin(.round)
 
-// Rim: one curved stroke from left to right, like the top of a real wheel.
-// Angles are in the flipped (y-down) space: 180 deg = left, 270 deg = top,
-// 360 deg = right.  The rim opens at the bottom like a real steering wheel.
-let rimCenter = CGPoint(x: 512, y: 520)
-let rimRadius: CGFloat = 330
-ctx.addArc(center: rimCenter, radius: rimRadius,
-           startAngle: CGFloat.pi * 0.78, endAngle: CGFloat.pi * 2.22,
-           clockwise: false)
+// Rim: a full circle.
+let cx: CGFloat = 512
+let cy: CGFloat = 512
+let radius: CGFloat = 330
+ctx.addEllipse(in: CGRect(x: cx - radius, y: cy - radius, width: radius * 2, height: radius * 2))
 ctx.strokePath()
 
-// Center spoke: one straight line going down from the middle of the rim.
+// One straight line across the circle, left to right through the center.
+ctx.move(to: CGPoint(x: cx - radius, y: cy))
+ctx.addLine(to: CGPoint(x: cx + radius, y: cy))
+ctx.strokePath()
+
+// One straight line going down from the center to the bottom of the circle.
 // No line goes up, no hub box, no buttons.
-let topY = rimCenter.y - rimRadius
-let bottomY: CGFloat = 884
-ctx.move(to: CGPoint(x: 512, y: topY + stroke * 0.5))
-ctx.addLine(to: CGPoint(x: 512, y: bottomY - stroke * 0.5))
+ctx.move(to: CGPoint(x: cx, y: cy))
+ctx.addLine(to: CGPoint(x: cx, y: cy + radius))
 ctx.strokePath()
 
 guard let image = ctx.makeImage() else { exit(1) }
