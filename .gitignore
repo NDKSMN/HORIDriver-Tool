@@ -15,3 +15,6 @@ aba-src/
 .freebuff/
 __pycache__/
 *.log
+
+# Rust build output
+rust/target/

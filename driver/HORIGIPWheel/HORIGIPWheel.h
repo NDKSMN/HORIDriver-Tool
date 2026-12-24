@@ -24,7 +24,7 @@
 #include <IOKit/usb/IOUSBHostDevice.h>
 #include "HORIProtocol.h"
 
-#define HORIGIPWheel_VERSION "1.0.0"
+#define HORIGIPWheel_VERSION "1.0.1"
 
 class HORIGIPWheel : public IOHIDDevice
 {

@@ -4,7 +4,7 @@ import AppKit
 /// Where the app looks for new releases.
 enum UpdateConfig {
     static let owner = "NDKSMN"
-    static let repo = "HORIDriver-Tool"
+    static let repo = "HORIGIPWeelMacDriver"
     static let checkInterval: TimeInterval = 4 * 60 * 60
 
     static var releasesURL: URL {
@@ -151,9 +151,11 @@ enum UpdateChecker {
         guard !version.isEmpty else { return nil }
         let assets = json["assets"] as? [[String: Any]] ?? []
         var chosen: [String: Any]?
+        // Only the SwiftUI package: the Rust edition ships as a separate
+        // asset (name contains "rust") and updates itself.
         for asset in assets {
             let name = (asset["name"] as? String ?? "").lowercased()
-            if name.hasSuffix(".zip") && (name.contains("horidriver") || name.contains("tool")) && !name.contains("kext") {
+            if name.hasSuffix(".zip") && (name.contains("horidriver") || name.contains("tool")) && !name.contains("kext") && !name.contains("rust") {
                 chosen = asset
                 break
             }
@@ -161,7 +163,7 @@ enum UpdateChecker {
         if chosen == nil {
             chosen = assets.first { asset in
                 let name = (asset["name"] as? String ?? "").lowercased()
-                return name.hasSuffix(".zip") && !name.contains("kext")
+                return name.hasSuffix(".zip") && !name.contains("kext") && !name.contains("rust")
             }
         }
         let assetURL = (chosen?["browser_download_url"] as? String).flatMap { URL(string: $0) }

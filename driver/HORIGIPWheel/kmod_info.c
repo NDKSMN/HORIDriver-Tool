@@ -8,7 +8,7 @@ extern kern_return_t _start(kmod_info_t *ki, void *data);
 extern kern_return_t _stop(kmod_info_t *ki, void *data);
 
 __attribute__((visibility("default")))
-KMOD_EXPLICIT_DECL(com.local.HORIGIPWheel, "1.0.0", _start, _stop)
+KMOD_EXPLICIT_DECL(com.local.HORIGIPWheel, "1.0.1", _start, _stop)
 
 /* IOKit-style kext: matching and start/stop are driven by IOService. */
 __private_extern__ kmod_start_func_t *_realmain = 0;

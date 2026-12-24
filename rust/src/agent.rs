@@ -1,0 +1,183 @@
+//! Headless background agent (started at login by a LaunchAgent) and the
+//! LaunchAgent installer.  Same behaviour as app/BackgroundAgent.swift.
+
+use std::fs;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use crate::driver::{self, DriverClient};
+use crate::store;
+use crate::update;
+
+pub const AGENT_LABEL: &str = "com.local.horidrivertool.agent";
+
+/// Headless helper started at login by a LaunchAgent.  It waits for the driver
+/// (wheel plugged in, boot finished) and pushes the saved configuration into
+/// the kext, so remaps and sensitivity survive reboots and re-plugs.
+pub fn run_background_agent() -> ! {
+    store::setup_log();
+    store::agent_log("Background agent started");
+
+    let mut client = DriverClient::new();
+    let mut last_entry_id: u64 = 0;
+    let mut last_signature = String::new();
+    let mut bad_config_stamp = String::new();
+
+    loop {
+        if let Some(_info) = client.open_and_get_info() {
+            let entry = client.entry_id;
+            if let Some((saved, signature)) = store::load_config_with_signature() {
+                bad_config_stamp.clear();
+                let new_instance = entry != last_entry_id;
+                let new_file = signature != last_signature;
+                if new_instance || new_file {
+                    let current = client.get_config().unwrap_or_default();
+                    if current.same_settings(&saved) {
+                        if new_instance {
+                            store::agent_log(&format!("Driver ready (entry {}); saved settings already active", entry));
+                        }
+                        last_entry_id = entry;
+                        last_signature = signature;
+                    } else if client.set_config(&saved) {
+                        store::agent_log(&format!("Applied saved settings to driver (entry {}, {})", entry, saved.summary()));
+                        last_entry_id = entry;
+                        last_signature = signature;
+                    } else {
+                        // Keep the old entry/signature so the settings are
+                        // retried on the next loop.  Still run the update
+                        // check below.
+                        store::agent_log(&format!("Could not apply saved settings: {}", client.last_error));
+                        client.close();
+                    }
+                }
+            } else {
+                last_entry_id = entry;
+                last_signature.clear();
+                // config.json exists but cannot be decoded: say so once per
+                // file change so a corrupt file is never silent (and the
+                // log is not spammed every 2 seconds).
+                if let Some(stamp) = store::config_file_stamp() {
+                    if stamp != bad_config_stamp {
+                        bad_config_stamp = stamp;
+                        store::agent_log("Saved config file exists but could not be read; using driver settings");
+                    }
+                }
+            }
+        } else {
+            client.close();
+        }
+        // Checks GitHub releases every 4 hours, downloads a newer app +
+        // kext in the background, installs it and asks for a restart.
+        update::tick_if_due();
+        std::thread::sleep(Duration::from_secs(2));
+    }
+}
+
+/// Installs / refreshes the per-user LaunchAgent that runs the background agent.
+pub fn agent_plist_url() -> PathBuf {
+    store::home_dir().join("Library/LaunchAgents").join(format!("{}.plist", AGENT_LABEL))
+}
+
+pub fn run_launchctl(args: &[&str]) -> i32 {
+    match std::process::Command::new("/bin/launchctl")
+        .args(args)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+    {
+        Ok(s) => s.code().unwrap_or(-1),
+        Err(_) => -1,
+    }
+}
+
+fn make_plist(exe: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>KeepAlive</key>
+	<true/>
+	<key>Label</key>
+	<string>{label}</string>
+	<key>ProcessType</key>
+	<string>Background</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>{exe}</string>
+		<string>--background-agent</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>ThrottleInterval</key>
+	<integer>10</integer>
+</dict>
+</plist>
+"#,
+        label = AGENT_LABEL,
+        exe = exe
+    )
+}
+
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+pub fn ensure_installed() {
+    if store::bundle_path().contains("AppTranslocation") {
+        store::app_log("Background agent not installed: app is running from a translocated copy; move it to /Applications");
+        return;
+    }
+    let exe = std::env::current_exe()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| std::env::args().next().unwrap_or_default());
+    let data = make_plist(&xml_escape(&exe));
+    let url = agent_plist_url();
+    let old = fs::read(&url).ok();
+    let changed = old.as_deref() != Some(data.as_bytes());
+    if changed {
+        if let Some(parent) = url.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if let Err(e) = fs::write(&url, data.as_bytes()) {
+            store::app_log(&format!("Could not write agent plist: {}", e));
+            return;
+        }
+    }
+
+    let uid = unsafe { libc::getuid() };
+    let domain = format!("gui/{}", uid);
+    let service = format!("{}/{}", domain, AGENT_LABEL);
+    let loaded = run_launchctl(&["print", &service]) == 0;
+    if changed && loaded {
+        let _ = run_launchctl(&["bootout", &service]);
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    if changed || !loaded {
+        let mut r: i32 = -1;
+        for attempt in 1..=3 {
+            r = run_launchctl(&["bootstrap", &domain, &url.to_string_lossy()]);
+            if r == 0 {
+                break;
+            }
+            if attempt < 3 {
+                std::thread::sleep(Duration::from_millis(500));
+            }
+        }
+        store::app_log(&format!(
+            "Background agent {}",
+            if r == 0 { "started".to_string() } else { format!("bootstrap returned {}", r) }
+        ));
+    }
+}
+
+/// True when the agent LaunchAgent plist exists on disk.
+pub fn agent_is_installed() -> bool {
+    agent_plist_url().exists()
+}
+
+/// Version of the kext bundled in the app, if any.
+pub fn bundled_kext_version() -> Option<String> {
+    let res = store::bundle_resources_dir()?;
+    store::plist_string(&res.join(driver::KEXT_NAME).join("Contents/Info.plist"), "CFBundleShortVersionString")
+}

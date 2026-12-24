@@ -136,6 +136,7 @@ struct RemapRow: View {
                 Image(systemName: "arrow.right")
                     .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(Color.horiAccent)
+                    .transition(.opacity.combined(with: .scale))
             }
 
             Picker("", selection: Binding(
@@ -155,6 +156,7 @@ struct RemapRow: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 7)
+        .animation(.easeOut(duration: 0.15), value: isChanged)
     }
 
     private var liveCaption: String {

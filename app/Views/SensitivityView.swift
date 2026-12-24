@@ -99,6 +99,7 @@ struct SensitivityView: View {
                                                 )
                                         }
                                         .buttonStyle(.plain)
+                                        .animation(.easeOut(duration: 0.15), value: Int(model.config.rangeDeg) == deg)
                                     }
                                     Spacer(minLength: 0)
                                 }
