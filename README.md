@@ -112,6 +112,8 @@
 3. Your macOS version and Mac model.
 4. What happens when you plug in the wheel, and the **Copy Logs** output if the app opens.
 
+**Want to join the team?** Open an [issue](https://github.com/NDKSMN/HORIGIPWeelMacDriver/issues) and tell us what you can do — testing, coding, docs or design.
+
 ---
 
 ## Requirements
@@ -438,7 +440,7 @@ The driver is a classic x86_64 kext and is tested on an Intel hackintosh (macOS 
 <details>
 <summary><b>Does it work with other wheels?</b></summary>
 
-Only the HORI Racing Wheel Overdrive has been tested so far. The driver is not limited to HORI wheels, so it might work on more wheels, and maybe all of them — but this needs testing. Want to help? See [Wheel compatibility and testing](#wheel-compatibility-and-testing).
+Only the HORI Racing Wheel Overdrive has been tested so far. It might work on other wheels, and maybe all of them, but this needs testing. See [Wheel compatibility and testing](#wheel-compatibility-and-testing) if you want to help.
 </details>
 
 ---
