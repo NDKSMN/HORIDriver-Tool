@@ -13,6 +13,7 @@
   [![Driver](https://img.shields.io/badge/driver-1.0.0-1f6feb?style=flat-square)](#how-it-works)
   [![License](https://img.shields.io/badge/license-GPL--2.0-2da44e?style=flat-square)](LICENSE)
   [![Release](https://img.shields.io/github/v/release/NDKSMN/HORIGIPWeelMacDriver?style=flat-square&color=2da44e)](https://github.com/NDKSMN/HORIGIPWeelMacDriver/releases/latest)
+  [![Discord](https://img.shields.io/badge/Discord-join%20the%20server-5865F2?style=flat-square&logo=discord&logoColor=white)](https://discord.gg/EqMHG4t8X2)
   [![Pull Requests](https://img.shields.io/badge/PRs-welcome-8a63d2?style=flat-square)](#contributing)
 
   <p>
@@ -24,7 +25,8 @@
     <a href="#how-it-works"><kbd>How It Works</kbd></a> ·
     <a href="#building-from-source"><kbd>Build</kbd></a> ·
     <a href="#troubleshooting"><kbd>Troubleshooting</kbd></a> ·
-    <a href="#contributing"><kbd>Contributing</kbd></a>
+    <a href="#contributing"><kbd>Contributing</kbd></a> ·
+    <a href="#community"><kbd>Community</kbd></a>
   </p>
 </div>
 
@@ -40,6 +42,19 @@
 - A tiny **background worker** starts at login with no window. It keeps your saved settings applied and checks GitHub every 4 hours for a new app + kext, installs both automatically, and tells you when to restart.
 
 > **Does the app need to download the driver?** No. `HORIGIPWheel.kext` (1.0.0) is bundled inside the app (`Contents/Resources/HORIGIPWheel.kext`). The setup screen detects whether the driver is installed, installs the bundled copy, and asks for a restart when needed. The installed copy lives at `/Library/Extensions/HORIGIPWheel.kext`.
+
+---
+
+## Community
+
+Questions, test results, bug reports and team applications all happen on the **Wheel Driver MacOS Discord server**:
+
+**[Join the Discord server →](https://discord.gg/EqMHG4t8X2)**
+
+- **Testers wanted!** Tried the driver with another wheel? Post your results in the feedback forum.
+- **Need help?** Ask in general.
+- **Want to join the team?** Open a **Team Application** ticket in the tickets channel (code, docs, testing or design).
+- **Found a bug?** Report it in the feedback forum or open a [GitHub issue](https://github.com/NDKSMN/HORIGIPWeelMacDriver/issues).
 
 ---
 
@@ -105,14 +120,14 @@
 - **Might work:** more wheels — maybe all of them. Not tested yet.
 - **Needs:** testers with other wheels, and people who want to help test, build and maintain the project.
 
-**Want to help test?** Open an [issue](https://github.com/NDKSMN/HORIGIPWeelMacDriver/issues) and include:
+**Want to help test?** Post your results in the [Discord server](https://discord.gg/EqMHG4t8X2) (feedback forum), or open an [issue](https://github.com/NDKSMN/HORIGIPWeelMacDriver/issues). Tell us:
 
 1. The wheel name and model.
 2. Its USB ID (vendor ID and product ID, for example `0F0D:0152`).
 3. Your macOS version and Mac model.
 4. What happens when you plug in the wheel, and the **Copy Logs** output if the app opens.
 
-**Want to join the team?** Open an [issue](https://github.com/NDKSMN/HORIGIPWeelMacDriver/issues) and tell us what you can do — testing, coding, docs or design.
+**Want to join the team?** Join the [Discord server](https://discord.gg/EqMHG4t8X2) and open a **Team Application** ticket in the tickets channel. Tell us what you can do — testing, coding, docs or design.
 
 ---
 
@@ -440,7 +455,7 @@ The driver is a classic x86_64 kext and is tested on an Intel hackintosh (macOS 
 <details>
 <summary><b>Does it work with other wheels?</b></summary>
 
-Only the HORI Racing Wheel Overdrive has been tested so far. It might work on other wheels, and maybe all of them, but this needs testing. See [Wheel compatibility and testing](#wheel-compatibility-and-testing) if you want to help.
+Only the HORI Racing Wheel Overdrive has been tested so far. It might work on other wheels, and maybe all of them, but this needs testing. Post your wheel in the [Discord server](https://discord.gg/EqMHG4t8X2) or see [Wheel compatibility and testing](#wheel-compatibility-and-testing) if you want to help.
 </details>
 
 ---
@@ -454,9 +469,9 @@ Pull requests are welcome — clean code, small focused changes, no unrelated re
 3. Test with the wheel or `--demo` mode, and include logs/screenshots in the PR if useful.
 4. Open a pull request describing **why** the change exists and what you tested.
 
-Found a bug? Open an [issue](https://github.com/NDKSMN/HORIGIPWeelMacDriver/issues) with the output of **Copy Logs** from the app.
+Found a bug? Open an [issue](https://github.com/NDKSMN/HORIGIPWeelMacDriver/issues) with the output of **Copy Logs** from the app, or report it in the feedback forum on the [Discord server](https://discord.gg/EqMHG4t8X2).
 
-**Testers and team members wanted:** if you own another wheel and want to help test, open an [issue](https://github.com/NDKSMN/HORIGIPWeelMacDriver/issues) with the wheel model, USB ID and your results. See [Wheel compatibility and testing](#wheel-compatibility-and-testing).
+**Testers and team members wanted:** if you own another wheel and want to help test, post the wheel model, USB ID and your results in the [Discord server](https://discord.gg/EqMHG4t8X2) (feedback forum) or open an [issue](https://github.com/NDKSMN/HORIGIPWeelMacDriver/issues). See [Wheel compatibility and testing](#wheel-compatibility-and-testing).
 
 ---
 
@@ -480,6 +495,8 @@ Commit trailers use the standard co-author format:
 ```text
 Co-Authored-By: Freebuff <noreply@freebuff.com>
 ```
+
+GitHub's automatic contributor list only counts GitHub accounts. Freebuff is an AI coding agent and has no GitHub account of its own, so it is credited here in the README and as a co-author trailer on commits, not in the GitHub contributor list.
 
 ---
 
