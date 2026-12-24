@@ -86,7 +86,9 @@ const S = {
   alert: null,
   version: '',
 };
-let lastSig = '';
+let lastPushedTab = null;
+let lastShell = '';
+let lastFlags = '';
 let dragging = false;
 let pendingPush = null;
 let followTail = true;
@@ -171,8 +173,7 @@ function sidebarHtml() {
   '</aside>';
 }
 
-function topbarHtml() {
-  const tab = TABS.find(t => t.id === S.tab) || TABS[0];
+function topbarActionsHtml() {
   let actions = '';
   if (S.tab === 'logs') {
     actions += '<button class="btn sec" id="copyLogs">' + icon(S.copyFlash ? 'check' : 'copy', 13) + '<span>' + (S.copyFlash ? 'Copied' : 'Copy Logs') + '</span></button>';
@@ -183,9 +184,14 @@ function topbarHtml() {
     actions += '<span class="saved-note">Saved to driver</span>';
   }
   actions += '<button class="btn primary save-btn" id="saveBtn">' + icon(S.savedFlash ? 'checkCircle' : 'download', 13) + '<span class="save-label">' + (S.savedFlash ? 'Saved' : 'Save') + '</span></button>';
+  return actions;
+}
+
+function topbarHtml() {
+  const tab = TABS.find(t => t.id === S.tab) || TABS[0];
   return '<header class="topbar">' +
     '<div class="topbar-text"><div class="topbar-title">' + esc(tab.title) + '</div><div class="topbar-sub">' + esc(tab.subtitle) + '</div></div>' +
-    '<div class="topbar-actions">' + actions + '</div>' +
+    '<div class="topbar-actions" id="topbarActions">' + topbarActionsHtml() + '</div>' +
   '</header><div class="hsep"></div>';
 }
 
@@ -688,8 +694,8 @@ function render() {
 
 // ---------- Incoming state from Rust ----------
 
-function sigOf(p) {
-  return JSON.stringify([p.tab, p.setup, p.info, p.epoch, p.hasUnsaved, p.savedFlash, p.copyFlash, p.alert, p.version]);
+function shellSig() {
+  return JSON.stringify([S.tab, S.setup, S.info, S.version]);
 }
 
 function applyPush(p, force) {
@@ -704,17 +710,36 @@ function applyPush(p, force) {
     updateLive();
     return;
   }
-  const sig = sigOf(p);
-  if (force || sig !== lastSig) {
-    lastSig = sig;
-    S.setup = p.setup || { kind: 'checking' };
-    S.info = p.info || null;
-    S.tab = p.tab || 'remap';
+  // Take the tab from Rust only when Rust changed it. A push that was in
+  // flight while the user clicked a tab must not flip the view back.
+  if (p.tab && (lastPushedTab === null || p.tab !== lastPushedTab)) {
+    S.tab = p.tab;
+    lastPushedTab = p.tab;
+  }
+  const flags = JSON.stringify([!!p.hasUnsaved, !!p.savedFlash, !!p.copyFlash]);
+  const nextSetup = p.setup || { kind: 'checking' };
+  const nextInfo = p.info || null;
+  const shell = JSON.stringify([S.tab, nextSetup, nextInfo, S.version]);
+  if (force || shell !== lastShell) {
+    // Setup, wheel identity, version or tab changed: rebuild the window.
+    lastShell = shell;
+    lastFlags = flags;
+    S.setup = nextSetup;
+    S.info = nextInfo;
     S.hasUnsaved = !!p.hasUnsaved;
     S.savedFlash = !!p.savedFlash;
     S.copyFlash = !!p.copyFlash;
     S.alert = p.alert || null;
     render();
+  } else if (flags !== lastFlags) {
+    // Only the top bar changed (unsaved dot, saved/copied flash): update it
+    // in place so the scroll position and the open tab never jump.
+    lastFlags = flags;
+    S.hasUnsaved = !!p.hasUnsaved;
+    S.savedFlash = !!p.savedFlash;
+    S.copyFlash = !!p.copyFlash;
+    const ta = document.getElementById('topbarActions');
+    if (ta) ta.innerHTML = topbarActionsHtml();
   }
   S.live = p.live || S.live;
   updateLive();
@@ -744,6 +769,13 @@ document.addEventListener('pointerdown', function (e) {
 window.addEventListener('pointerup', onDragEnd);
 window.addEventListener('pointercancel', onDragEnd);
 
+document.addEventListener('keydown', function (e) {
+  if (!e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+  const k = String(e.key || '').toLowerCase();
+  if (k === 's') { e.preventDefault(); send({ cmd: 'save' }); }
+  else if (k === 'q') { e.preventDefault(); send({ cmd: 'quit' }); }
+});
+
 document.addEventListener('mousedown', function (e) {
   if (e.button !== 0) return;
   const t = e.target;
@@ -760,9 +792,10 @@ document.addEventListener('click', function (e) {
     const tab = tabBtn.dataset.tab;
     if (S.tab !== tab) {
       S.tab = tab;
-      lastSig = '';
       if (tab === 'logs') followTail = true;
       render();
+      lastShell = shellSig();
+      lastFlags = JSON.stringify([S.hasUnsaved, S.savedFlash, S.copyFlash]);
     }
     send({ cmd: 'tab', tab: tab });
     return;
