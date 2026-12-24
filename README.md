@@ -43,7 +43,7 @@
 
 | | Feature | What it does |
 |:-:|---------|--------------|
-| 🎨 | **Minimal wheel icon** | Transparent background with only a black steering wheel: a curved rim line from left to right and one spoke going down. No tile, no hub box, no buttons. |
+| 🎨 | **Normal wheel icon** | Transparent background with only a black steering wheel: a full circle rim, one straight line across left to right and one line going down from the center. No top spoke, no tile, no hub box, no buttons. |
 | 📦 | **DMG installer** | `HORIDriverTool-1.0.0.dmg` opens a window with **HORIDriver Tool.app** and an **Applications** shortcut. Drag, eject, open. |
 | 🔧 | **Bundled kext, auto-install** | First open installs the bundled `HORIGIPWheel.kext` 1.0.0 with one macOS password prompt. No separate driver download. |
 | 🎮 | **Xbox 360 controller mode** | Publishes the wheel as a standard Xbox 360 pad so games and browsers work out of the box. |
