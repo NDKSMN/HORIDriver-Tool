@@ -5,15 +5,19 @@
 
   **Make the HORI Racing Wheel Overdrive work on macOS — lights on, real Xbox 360 controller, full control.**
 
+  **Tested on the HORI Racing Wheel Overdrive only so far** — it might work on more wheels, maybe all of them, but this needs testing. **Testers and team members wanted!**
+
   [![Platform](https://img.shields.io/badge/platform-macOS%2026%20x86__64-000000?style=flat-square&logo=apple&logoColor=white)](#requirements)
+  [![Wheel support](https://img.shields.io/badge/wheel%20support-testing%20needed-E5322D?style=flat-square)](#wheel-compatibility-and-testing)
   [![App](https://img.shields.io/badge/app-1.0.0-E5322D?style=flat-square)](#installation)
   [![Driver](https://img.shields.io/badge/driver-1.0.0-1f6feb?style=flat-square)](#how-it-works)
   [![License](https://img.shields.io/badge/license-GPL--2.0-2da44e?style=flat-square)](LICENSE)
-  [![Release](https://img.shields.io/github/v/release/NDKSMN/HORIDriver-Tool?style=flat-square&color=2da44e)](https://github.com/NDKSMN/HORIDriver-Tool/releases/latest)
+  [![Release](https://img.shields.io/github/v/release/NDKSMN/HORIGIPWeelMacDriver?style=flat-square&color=2da44e)](https://github.com/NDKSMN/HORIGIPWeelMacDriver/releases/latest)
   [![Pull Requests](https://img.shields.io/badge/PRs-welcome-8a63d2?style=flat-square)](#contributing)
 
   <p>
     <a href="#features"><kbd>Features</kbd></a> ·
+    <a href="#wheel-compatibility-and-testing"><kbd>Wheel Support</kbd></a> ·
     <a href="#installation"><kbd>Installation</kbd></a> ·
     <a href="#using-horidriver-tool"><kbd>Using the App</kbd></a> ·
     <a href="#automatic-updates"><kbd>Auto Updates</kbd></a> ·
@@ -28,7 +32,7 @@
 
 ## Overview
 
-**HORIDriver Tool** is a macOS driver + control app for the **HORI Racing Wheel Overdrive for Xbox Series X / Xbox One** (`0F0D:0152` and `0F0D:0151`). The wheel speaks Xbox GIP over USB, not standard HID, so macOS does not know what to do with it. HORIDriver Tool fixes that:
+**HORIDriver Tool** is a macOS driver + control app for the **HORI Racing Wheel Overdrive for Xbox Series X / Xbox One** (`0F0D:0152` and `0F0D:0151`) — the only wheel tested so far. The wheel speaks Xbox GIP over USB, not standard HID, so macOS does not know what to do with it. HORIDriver Tool fixes that. The driver is **not limited to HORI wheels**: it might work on more wheels, and maybe all of them, but this **needs testing** — the project is looking for [testers and a team](#wheel-compatibility-and-testing).
 
 - The **HORIGIPWheel.kext** (v1.0.0) talks GIP to the wheel, turns the lights on, and publishes a virtual **Xbox 360 Wired Controller** (`045E:028E`). macOS, GameController, browsers, Roblox and Forza see a normal gamepad — no busy work.
 - The **HORIDriver Tool.app** (v1.0.0) connects to the driver and lets you **remap controls**, **tune steering sensitivity**, **calibrate drift**, **test every input**, and **read logs** — and save it all back into the driver.
@@ -92,12 +96,30 @@
 
 ---
 
+## Wheel compatibility and testing
+
+> [!IMPORTANT]
+> Only the **HORI Racing Wheel Overdrive** has been tested so far. The driver is **not limited to HORI wheels** — it might work on more wheels, and maybe all of them — but that **needs testing**. The project is looking for **testers and a team** to find out which wheels work.
+
+- **Tested:** HORI Racing Wheel Overdrive for Xbox Series X / Xbox One (`0F0D:0152` / `0F0D:0151`) on macOS 26.6.2.
+- **Might work:** more wheels — maybe all of them. Not tested yet.
+- **Needs:** testers with other wheels, and people who want to help test, build and maintain the project.
+
+**Want to help test?** Open an [issue](https://github.com/NDKSMN/HORIGIPWeelMacDriver/issues) and include:
+
+1. The wheel name and model.
+2. Its USB ID (vendor ID and product ID, for example `0F0D:0152`).
+3. Your macOS version and Mac model.
+4. What happens when you plug in the wheel, and the **Copy Logs** output if the app opens.
+
+---
+
 ## Requirements
 
 | Item | Requirement |
 |------|-------------|
 | macOS | macOS 26 (x86_64) — tested on macOS 26.6.2. The kext links against macOS 26 kernel libraries, so older macOS versions are not supported. The app deployment target is 14.0, but the driver needs macOS 26. |
-| Hardware | HORI Racing Wheel Overdrive for Xbox Series X (`0F0D:0152`) or Xbox One (`0F0D:0151`) |
+| Hardware | **Tested:** HORI Racing Wheel Overdrive for Xbox Series X (`0F0D:0152`) or Xbox One (`0F0D:0151`). **Might work on more wheels, maybe all of them — needs testing** ([help test](#wheel-compatibility-and-testing)). |
 | Permissions | Administrator password for driver install / updates (macOS asks through the normal dialog) |
 | Build tools | Xcode Command Line Tools (`swiftc`, `clang`, `codesign`, `iconutil`) — no full Xcode needed |
 | Not included | Force feedback (FFB) is not supported yet |
@@ -108,7 +130,7 @@
 
 ### Option A — Download the DMG (recommended)
 
-1. Open the **[latest release](https://github.com/NDKSMN/HORIDriver-Tool/releases/latest)** and download **`HORIDriverTool-1.0.0.dmg`**.
+1. Open the **[latest release](https://github.com/NDKSMN/HORIGIPWeelMacDriver/releases/latest)** and download **`HORIDriverTool-1.0.0.dmg`**.
 2. Open the DMG. A window shows **HORIDriver Tool.app** next to the **Applications** folder shortcut.
 3. Drag **HORIDriver Tool.app** onto **Applications**, then eject the DMG.
 4. Open **HORIDriver Tool** from Applications with the wheel plugged in.
@@ -210,7 +232,7 @@ While you edit, changes are sent as a **live preview**. If you quit the app with
 
 The **background worker** (`HORIDriverTool --background-agent`, started by the LaunchAgent `com.local.horidrivertool.agent` at login with **no window**) keeps the app and the kext up to date:
 
-1. Every **4 hours** it asks the [latest GitHub release](https://github.com/NDKSMN/HORIDriver-Tool/releases/latest) for its version.
+1. Every **4 hours** it asks the [latest GitHub release](https://github.com/NDKSMN/HORIGIPWeelMacDriver/releases/latest) for its version.
 2. It compares that version with the **app version** (`CFBundleShortVersionString`) and with the **installed kext version** (`/Library/Extensions/HORIGIPWheel.kext`). Numeric compare: `1.10.0 > 1.9.0`.
 3. If either one is newer, the worker **downloads the release zip in the background** to `~/Library/Application Support/HORIDriverTool/Update/`, unpacks it and verifies that:
    - it contains `HORIDriver Tool.app` with a version equal to the release tag, and
@@ -304,8 +326,8 @@ flowchart LR
 **Requirements:** macOS 26 (x86_64) and Xcode Command Line Tools (`xcode-select --install`). No Xcode needed.
 
 ```bash
-git clone https://github.com/NDKSMN/HORIDriver-Tool.git
-cd HORIDriver-Tool
+git clone https://github.com/NDKSMN/HORIGIPWeelMacDriver.git
+cd HORIGIPWeelMacDriver
 
 # 1. Build the driver
 bash driver/build.sh          # -> driver/build/HORIGIPWheel.kext (1.0.0)
@@ -335,7 +357,7 @@ kmutil showloaded | grep HORIGIPWheel
 ## Project structure
 
 ```text
-HORIDriver-Tool/
+HORIGIPWeelMacDriver/
 ├── app/
 │   ├── App.swift               # Window, sidebar, setup flow
 │   ├── AppModel.swift          # State machine, polling, save/install logic
@@ -413,6 +435,12 @@ The worker downloads and installs new app + kext versions by itself, but macOS a
 The driver is a classic x86_64 kext and is tested on an Intel hackintosh (macOS 26.6.2). The app is built for x86_64; on Apple Silicon you would need to build the kext for arm64 and may hit additional kext restrictions.
 </details>
 
+<details>
+<summary><b>Does it work with other wheels?</b></summary>
+
+Only the HORI Racing Wheel Overdrive has been tested so far. The driver is not limited to HORI wheels, so it might work on more wheels, and maybe all of them — but this needs testing. Want to help? See [Wheel compatibility and testing](#wheel-compatibility-and-testing).
+</details>
+
 ---
 
 ## Contributing
@@ -424,7 +452,9 @@ Pull requests are welcome — clean code, small focused changes, no unrelated re
 3. Test with the wheel or `--demo` mode, and include logs/screenshots in the PR if useful.
 4. Open a pull request describing **why** the change exists and what you tested.
 
-Found a bug? Open an [issue](https://github.com/NDKSMN/HORIDriver-Tool/issues) with the output of **Copy Logs** from the app.
+Found a bug? Open an [issue](https://github.com/NDKSMN/HORIGIPWeelMacDriver/issues) with the output of **Copy Logs** from the app.
+
+**Testers and team members wanted:** if you own another wheel and want to help test, open an [issue](https://github.com/NDKSMN/HORIGIPWeelMacDriver/issues) with the wheel model, USB ID and your results. See [Wheel compatibility and testing](#wheel-compatibility-and-testing).
 
 ---
 
