@@ -17,7 +17,7 @@ use wry::WebViewBuilder;
 use crate::agent;
 use crate::demo;
 use crate::driver::{self, DriverClient};
-use crate::models::{Control, HoriConfig, HoriInfo, HoriState};
+use crate::models::{HoriConfig, HoriInfo, HoriState};
 use crate::store;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -35,6 +35,7 @@ pub enum SetupState {
 #[derive(Clone, Copy)]
 pub enum UserEvent {
     Drag,
+    Quit,
 }
 
 pub struct Model {
@@ -64,6 +65,7 @@ pub struct Model {
     install_check_in_flight: bool,
     install_check_generation: u64,
     did_auto_install: bool,
+    version: String,
 }
 
 fn normalize_tab(t: &str) -> Option<&'static str> {
@@ -105,6 +107,7 @@ impl Model {
             install_check_in_flight: false,
             install_check_generation: 0,
             did_auto_install: false,
+            version: store::bundle_version(),
         }
     }
 
@@ -683,7 +686,7 @@ impl Model {
             "logEpoch": self.log_epoch,
             "logs": logs,
             "alert": self.alert_message,
-            "version": store::bundle_version()
+            "version": &self.version
         });
         payload.to_string()
     }
@@ -703,6 +706,10 @@ fn handle_ipc(body: &str, model: &Arc<Mutex<Model>>, proxy: &tao::event_loop::Ev
     let cmd = v.get("cmd").and_then(|c| c.as_str()).unwrap_or("");
     if cmd == "drag" {
         let _ = proxy.send_event(UserEvent::Drag);
+        return;
+    }
+    if cmd == "quit" {
+        let _ = proxy.send_event(UserEvent::Quit);
         return;
     }
     let mut m = model.lock().unwrap_or_else(|e| e.into_inner());
@@ -834,6 +841,14 @@ pub fn run_gui() -> wry::Result<()> {
             Event::UserEvent(UserEvent::Drag) => {
                 let _ = window.drag_window();
             }
+            Event::UserEvent(UserEvent::Quit) => {
+                {
+                    let mut m = model.lock().unwrap_or_else(|e| e.into_inner());
+                    m.revert_unsaved_preview_on_quit();
+                }
+                webview.take();
+                *control_flow = ControlFlow::Exit;
+            }
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
                 {
                     let mut m = model.lock().unwrap_or_else(|e| e.into_inner());
@@ -842,12 +857,13 @@ pub fn run_gui() -> wry::Result<()> {
                 webview.take();
                 *control_flow = ControlFlow::Exit;
             }
+            // Quit from the Dock or the system menu does not send
+            // CloseRequested: put the saved settings back here too.
+            Event::LoopDestroyed => {
+                let mut m = model.lock().unwrap_or_else(|e| e.into_inner());
+                m.revert_unsaved_preview_on_quit();
+            }
             _ => {}
         }
     });
-}
-
-/// Kept for parity checks with the Swift driver table.
-pub fn _unused_control(c: Control) -> usize {
-    c.index()
 }
