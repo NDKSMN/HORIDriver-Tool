@@ -289,6 +289,18 @@ enum UpdateChecker {
             return "could not run ditto: \(error.localizedDescription)"
         }
 
+        // `ditto` keeps symlinks from the zip.  The install script runs as
+        // root, so refuse a staged bundle whose app, kext folder, or plists
+        // are links (the link target would be copied into /Applications).
+        let stagedApp = stagedAppURL
+        let stagedKext = stagedApp.appendingPathComponent("Contents/Resources/HORIGIPWheel.kext")
+        if !isRealEntry(stagedApp, directory: true)
+            || !isRealEntry(stagedApp.appendingPathComponent("Contents"), directory: true)
+            || !isRealEntry(stagedApp.appendingPathComponent("Contents/Info.plist"), directory: false)
+            || !isRealEntry(stagedKext, directory: true)
+            || !isRealEntry(stagedKext.appendingPathComponent("Contents/Info.plist"), directory: false) {
+            return "the downloaded update contains links where the app bundle is expected"
+        }
         let plistPath = stagedAppURL.appendingPathComponent("Contents/Info.plist").path
         guard let plistData = FileManager.default.contents(atPath: plistPath),
               let plist = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any],
@@ -347,10 +359,36 @@ enum UpdateChecker {
             + "\""
     }
 
+    /// True when the path itself (not a symlink) is a directory or a file.
+    private static func isRealEntry(_ url: URL, directory: Bool) -> Bool {
+        var st = stat()
+        guard lstat(url.path, &st) == 0 else { return false }
+        let kind = st.st_mode & mode_t(S_IFMT)
+        return directory ? kind == mode_t(S_IFDIR) : kind == mode_t(S_IFREG)
+    }
+
     /// Write a temporary root shell script with owner-only permissions.
+    /// Creates the file exclusively (O_EXCL, mode 0700) so an existing file
+    /// or symlink at `path` is never followed or overwritten.
     static func writePrivateScript(_ script: String, to path: String) throws {
-        try script.write(toFile: path, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: path)
+        let fd = Darwin.open(path, O_WRONLY | O_CREAT | O_EXCL, 0o700)
+        if fd < 0 {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno),
+                          userInfo: [NSLocalizedDescriptionKey: String(cString: strerror(errno))])
+        }
+        defer { Darwin.close(fd) }
+        let bytes = Array(script.utf8)
+        var offset = 0
+        while offset < bytes.count {
+            let n = bytes[offset...].withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
+            if n < 0 {
+                if errno == EINTR { continue }
+                try? FileManager.default.removeItem(atPath: path)
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno),
+                              userInfo: [NSLocalizedDescriptionKey: String(cString: strerror(errno))])
+            }
+            offset += n
+        }
     }
 
     /// Script that replaces the installed app + kext from the staging folder.
@@ -434,7 +472,7 @@ enum UpdateChecker {
     /// only when the script finished and printed "install-ok".  The prompt is
     /// given up to 5 minutes; after that the worker keeps running.
     static func installStaged() -> Bool {
-        let scriptPath = NSTemporaryDirectory() + "horidriver_update_\(getpid()).sh"
+        let scriptPath = NSTemporaryDirectory() + "horidriver_update_\(getpid())_\(UUID().uuidString).sh"
         do {
             try writePrivateScript(makeInstallScript(), to: scriptPath)
         } catch {
@@ -464,6 +502,7 @@ enum UpdateChecker {
 /// tells the user to restart.  Runs at login with no window.
 enum UpdateAgent {
     static func runAppleScriptDialog(message: String, buttons: [String], defaultButton: Int = 2) -> String? {
+        guard !buttons.isEmpty else { return nil }
         let escaped = message
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")

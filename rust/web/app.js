@@ -162,10 +162,10 @@ function sidebarHtml() {
   const connected = ready && !!live.active;
   const info = S.info;
   const modelName = (info && info.model) || 'HORI Racing Wheel';
-  const driverVersion = (info && info.version) || '1.0.0';
+  const driverVersion = (info && info.version) || '1.0.1';
   const tabs = TABS.map(t => {
     const sel = S.tab === t.id;
-    return '<button class="tab-btn' + (sel ? ' sel' : '') + '" data-tab="' + t.id + '">' +
+    return '<button class="tab-btn' + (sel ? ' sel' : '') + '" role="tab" aria-selected="' + (sel ? 'true' : 'false') + '" data-tab="' + t.id + '">' +
       '<span class="tab-icon">' + icon(t.icon, 14) + '</span>' +
       '<span>' + esc(t.title) + '</span>' +
       (sel ? '<span class="tab-dot"></span>' : '') +
@@ -176,7 +176,7 @@ function sidebarHtml() {
       '<span class="brand-mark">' + wheelMark(30) + '</span>' +
       '<div class="brand-text"><div class="brand-name">HORIDriver</div><div class="brand-sub">Tool</div></div>' +
     '</div>' +
-    '<nav class="tabs">' + tabs + '</nav>' +
+    '<nav class="tabs" role="tablist">' + tabs + '</nav>' +
     '<div class="sidebar-spacer"></div>' +
     '<div class="status-card">' +
       '<div class="status-head"><span class="dot ' + (connected ? 'on' : 'off') + '" id="sbDot"></span><span id="sbHead">' + (connected ? 'Wheel connected' : 'Wheel offline') + '</span></div>' +
@@ -219,7 +219,7 @@ function remapRowHtml(c) {
     '<div class="chip" id="chip' + c.idx + '" data-chip="' + c.idx + '"><div class="chip-fill" id="chipfill' + c.idx + '" data-chipfill="' + c.idx + '"></div><span class="chip-text" id="chiptext' + c.idx + '" data-chiptext="' + c.idx + '">' + esc(c.short) + '</span></div>' +
     '<div class="row-text"><div class="row-title">' + esc(c.title) + '</div><div class="row-cap" id="cap' + c.idx + '" data-cap="' + c.idx + '">No data yet</div></div>' +
     '<span class="row-arrow" data-arrow="' + c.idx + '"' + (dest !== c.idx ? '' : ' hidden') + '>' + icon('arrowRight', 11) + '</span>' +
-    '<select class="picker" data-pick="' + c.idx + '">' + opts + '</select>' +
+    '<select class="picker" data-pick="' + c.idx + '" aria-label="Remap ' + esc(c.title) + '">' + opts + '</select>' +
   '</div>';
 }
 
@@ -265,7 +265,7 @@ function settingRowHtml(id, title, pillId, sliderId, min, max, step, ticks, capt
   return '<div class="setting-row">' +
     '<div class="setting-head"><span class="st">' + esc(title) + '</span><span class="pill rounded tnum" id="' + pillId + '"></span></div>' +
     '<div class="slider-wrap">' +
-      '<input type="range" id="' + sliderId + '" data-slider="' + id + '" min="' + min + '" max="' + max + '" step="' + step + '">' +
+      '<input type="range" id="' + sliderId + '" data-slider="' + id + '" aria-label="' + esc(title) + '" min="' + min + '" max="' + max + '" step="' + step + '">' +
       (ticks ? '<div class="ticks" style="background-size: calc((100% - 0px) / ' + ticks + ') 100%"></div>' : '') +
       (extra || '') +
     '</div>' +
@@ -485,12 +485,12 @@ function applyConfigLocal(patch) {
   Object.assign(S.config, patch);
 }
 
-function setSlider(id, pillId, value, fmt) {
+function setSlider(id, pillId, value, fmt, force) {
   const el = document.getElementById(id);
   if (el) {
     const min = Number(el.min), max = Number(el.max);
     const v = clamp(Number(value), min, max);
-    if (document.activeElement !== el) {
+    if (force || document.activeElement !== el) {
       if (Number(el.value) !== v) el.value = String(v);
     }
     el.style.setProperty('--p', (((Number(el.value) - min) / (max - min)) * 100).toFixed(2) + '%');
@@ -498,12 +498,12 @@ function setSlider(id, pillId, value, fmt) {
   setText(pillId, fmt(Number(value)));
 }
 
-function syncConfigUi() {
+function syncConfigUi(force) {
   const cfg = S.config;
   if (!cfg) return;
-  setSlider('slRange', 'pillRange', cfg.rangeDeg, v => v + '°');
-  setSlider('slSens', 'pillSens', cfg.sensitivity, v => v + '%');
-  setSlider('slDz', 'pillDz', cfg.deadzonePct10 / 10, v => Number(v).toFixed(1) + '%');
+  setSlider('slRange', 'pillRange', cfg.rangeDeg, v => v + '°', force);
+  setSlider('slSens', 'pillSens', cfg.sensitivity, v => v + '%', force);
+  setSlider('slDz', 'pillDz', cfg.deadzonePct10 / 10, v => Number(v).toFixed(1) + '%', force);
   document.querySelectorAll('.preset[data-deg]').forEach(b => b.classList.toggle('sel', Number(b.dataset.deg) === Number(cfg.rangeDeg)));
 }
 
@@ -517,14 +517,14 @@ function syncRemapUi() {
   document.querySelectorAll('select[data-pick]').forEach(sel => {
     const idx = Number(sel.dataset.pick);
     const dest = idx < cfg.remap.length ? cfg.remap[idx] : idx;
-    if (document.activeElement !== sel && Number(sel.value) !== Number(dest)) sel.value = String(dest);
+    if (Number(sel.value) !== Number(dest)) sel.value = String(dest);
     const arrow = document.querySelector('[data-arrow="' + idx + '"]');
     if (arrow) arrow.hidden = (Number(dest) === idx);
   });
 }
 
 function syncAllUi() {
-  syncConfigUi();
+  syncConfigUi(true);
   syncRemapUi();
 }
 
@@ -721,7 +721,12 @@ function updateAlert(msg) {
   if (!a) return;
   if (S.alert) {
     if (m.textContent !== S.alert) m.textContent = S.alert;
+    const wasHidden = a.hidden;
     a.hidden = false;
+    if (wasHidden) {
+      const ok = document.getElementById('alertOk');
+      if (ok) ok.focus();
+    }
   } else {
     a.hidden = true;
   }
@@ -824,6 +829,11 @@ window.addEventListener('pointerup', onDragEnd);
 window.addEventListener('pointercancel', onDragEnd);
 
 document.addEventListener('keydown', function (e) {
+  if (e.key === 'Escape' && S.alert) {
+    updateAlert(null);
+    send({ cmd: 'dismissAlert' });
+    return;
+  }
   if (!e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
   const k = String(e.key || '').toLowerCase();
   if (k === 's') { e.preventDefault(); send({ cmd: 'save' }); }

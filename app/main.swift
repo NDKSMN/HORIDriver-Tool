@@ -5,6 +5,37 @@ import Foundation
 
 let arguments = CommandLine.arguments
 
+if arguments.contains("--help") || arguments.contains("-h") {
+    print("""
+    HORIDriver Tool \(UpdateChecker.currentVersion) (SwiftUI edition)
+
+    Usage: HORIDriverTool [options]
+      --demo            Start with simulated wheel data (no driver needed)
+      --skip-setup      Skip the setup screen
+      --tab <name>      Open on a tab: remap, sensitivity, test, logs
+      --check-updates   Print the latest release info and exit
+      --stage-update    Download and stage the latest release and exit
+      --apply-config    Apply the saved settings once and exit
+      --help            Show this help
+      --version         Show the version
+    """)
+    exit(0)
+} else if arguments.contains("--version") {
+    print("HORIDriver Tool \(UpdateChecker.currentVersion) (SwiftUI edition)")
+    exit(0)
+}
+// Refuse unknown --options before a GUI start (the GUI can install the kext
+// with an admin prompt).  Single-dash args are left to the system.
+let knownOptions: Set<String> = [
+    "--background-agent", "--check-updates", "--stage-update", "--apply-config",
+    "--demo", "--skip-setup", "--tab",
+]
+if arguments.dropFirst().contains(where: { $0.hasPrefix("--") && !knownOptions.contains($0) }) {
+    let bad = arguments.dropFirst().first { $0.hasPrefix("--") && !knownOptions.contains($0) } ?? ""
+    FileHandle.standardError.write(Data("unknown option: \(bad)\nRun with --help for usage.\n".utf8))
+    exit(2)
+}
+
 if arguments.contains("--background-agent") {
     BackgroundAgent.run()
 } else if arguments.contains("--check-updates") {
@@ -13,7 +44,7 @@ if arguments.contains("--background-agent") {
     let kext = DriverInstall.installedVersion()
     let kextNewer = release.map { r in kext.map { UpdateChecker.isNewer(r.version, than: $0) } ?? false } ?? false
     print("current=\(UpdateChecker.currentVersion) latest=\(release?.version ?? "none") newer=\(newer) asset=\(release?.assetName ?? "none") kext=\(kext ?? "none") kextNewer=\(kextNewer)")
-    exit(0)
+    exit(release == nil ? 1 : 0)
 } else if arguments.contains("--stage-update") {
     guard let release = UpdateChecker.fetchLatestRelease() else {
         print("could not read release feed")

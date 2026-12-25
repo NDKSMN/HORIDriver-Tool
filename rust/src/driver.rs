@@ -305,7 +305,11 @@ pub fn install_source() -> Option<String> {
 
 /// Run the privileged install.  Returns Ok(()) on success, or the error text.
 pub fn install_kext(source: &str) -> Result<(), String> {
-    let script_path = store::temp_dir().join(format!("horidriver_install_{}.sh", std::process::id()));
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.subsec_nanos())
+        .unwrap_or(0);
+    let script_path = store::temp_dir().join(format!("horidriver_install_{}_{}.sh", std::process::id(), nanos));
     let script = format!(
         r#"#!/bin/bash
 set -u

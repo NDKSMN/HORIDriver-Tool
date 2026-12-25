@@ -267,7 +267,7 @@ enum DriverInstall {
 
     /// Run the privileged install.  Returns nil on success, or an error text.
     static func install(source: String) -> String? {
-        let scriptPath = NSTemporaryDirectory() + "horidriver_install_\(getpid()).sh"
+        let scriptPath = NSTemporaryDirectory() + "horidriver_install_\(getpid())_\(UUID().uuidString).sh"
         let script = """
         #!/bin/bash
         set -u

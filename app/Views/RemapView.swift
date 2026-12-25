@@ -150,6 +150,7 @@ struct RemapRow: View {
                 Text("Nothing (disabled)").tag(Int(HORI_CONTROL_NONE))
             }
             .labelsHidden()
+            .accessibilityLabel("Remap \(control.title)")
             .pickerStyle(.menu)
             .frame(width: 206)
             .controlSize(.regular)

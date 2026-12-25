@@ -292,7 +292,7 @@ impl Model {
             // forced re-check now instead of stacking workers.
             if m.recheck_pending {
                 m.recheck_pending = false;
-                if !m.busy_installing {
+                if !m.busy_installing && !m.client.is_open() {
                     m.refresh_install_state(true, &arc2);
                 }
             }
@@ -335,7 +335,7 @@ impl Model {
 
     fn check_again(&mut self, arc: &Arc<Mutex<Model>>) {
         self.last_install_check = None;
-        if !self.is_ready() {
+        if !self.is_ready() && !self.busy_installing {
             self.setup = SetupState::Checking;
         }
         if self.install_check_in_flight {
