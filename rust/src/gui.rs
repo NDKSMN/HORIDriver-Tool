@@ -209,7 +209,8 @@ impl Model {
         }
         if let Some(info) = self.client.open_and_get_info() {
             self.info = Some(info.clone());
-            if self.did_continue {
+            if self.did_continue || self.skip_setup {
+                self.did_continue = true;
                 if !self.is_ready() {
                     self.restore_config_for_connection();
                     store::app_log(&format!("Wheel connected: {} (driver {})", info.model, info.version));
@@ -489,6 +490,9 @@ impl Model {
     // i16 (raw is ±32767).  Center is clamped to ±30000 like the kext.
 
     fn zero_center(&mut self) {
+        if !self.live.has_ever_had_input() {
+            return;
+        }
         let raw = self.live.raw_steer as i32;
         self.update_config(
             |c| {
@@ -506,6 +510,9 @@ impl Model {
     }
 
     fn set_left_lock(&mut self) {
+        if !self.live.has_ever_had_input() {
+            return;
+        }
         let raw = self.live.raw_steer as i32;
         self.update_config(
             |c| {
@@ -518,6 +525,9 @@ impl Model {
     }
 
     fn set_right_lock(&mut self) {
+        if !self.live.has_ever_had_input() {
+            return;
+        }
         let raw = self.live.raw_steer as i32;
         self.update_config(
             |c| {
@@ -991,4 +1001,277 @@ pub fn run_gui() -> wry::Result<()> {
             _ => {}
         }
     });
+}
+
+#[cfg(test)]
+mod model_tests {
+    use super::*;
+
+    fn demo_model() -> Arc<Mutex<Model>> {
+        let arc = Arc::new(Mutex::new(Model::new(true, "remap", true)));
+        {
+            let mut m = arc.lock().unwrap();
+            m.start(&arc);
+        }
+        arc
+    }
+
+    fn payload(m: &mut Model) -> Value {
+        serde_json::from_str(&m.push_payload()).unwrap()
+    }
+
+    #[test]
+    fn starts_ready_in_demo_and_payload_shape() {
+        let arc = demo_model();
+        let mut m = arc.lock().unwrap();
+        assert!(m.is_ready());
+        assert!(!m.has_unsaved_changes());
+        assert_eq!(m.config, HoriConfig::default());
+        let p = payload(&mut m);
+        let mut keys: Vec<String> = p.as_object().unwrap().keys().cloned().collect();
+        keys.sort();
+        assert_eq!(
+            keys,
+            vec!["alert","config","copyFlash","epoch","hasUnsaved","info","live","logEpoch","logs","savedFlash","setup","tab","version"]
+        );
+        assert_eq!(p["setup"]["kind"], "ready");
+        assert_eq!(p["tab"], "remap");
+        assert_eq!(p["epoch"], 0);
+        assert_eq!(p["hasUnsaved"], false);
+        assert_eq!(p["savedFlash"], false);
+        assert_eq!(p["copyFlash"], false);
+        assert!(p["alert"].is_null());
+        assert_eq!(p["version"], store::bundle_version());
+        assert_eq!(p["info"]["model"], "HORI Racing Wheel Overdrive for Xbox Series X");
+        assert_eq!(p["info"]["version"], store::bundle_version());
+        assert!(p["logs"].is_string());
+        for k in ["active","hasInput","recent","age","packets","gip","rawSteer","rawBrake","rawGas","guide","hid","lt","rt","outLX","remapActive"] {
+            assert!(p["live"].get(k).is_some(), "missing live.{}", k);
+        }
+        // Second push must not resend the log text.
+        let p2 = payload(&mut m);
+        assert!(p2["logs"].is_null());
+        assert_eq!(p2["logEpoch"], p["logEpoch"]);
+    }
+
+    #[test]
+    fn tabs_normalize() {
+        assert_eq!(normalize_tab("remap"), Some("remap"));
+        assert_eq!(normalize_tab("sensitivity"), Some("sensitivity"));
+        assert_eq!(normalize_tab("test"), Some("test"));
+        assert_eq!(normalize_tab("logs"), Some("logs"));
+        for bad in ["", "Remap", "LOGS", " settings", "settings ", "x", "log"] {
+            assert_eq!(normalize_tab(bad), None, "bad tab {:?}", bad);
+        }
+    }
+
+    #[test]
+    fn steering_updates_and_reset_epochs() {
+        let arc = demo_model();
+        let mut m = arc.lock().unwrap();
+        assert_eq!(m.epoch, 0);
+        m.update_config(|c| { c.range_deg = 540; c.sensitivity = 120; c.deadzone_pct10 = 20; }, true);
+        assert_eq!(m.epoch, 1);
+        assert!(m.has_unsaved_changes());
+        // Same value: no change, no epoch bump.
+        m.update_config(|c| { c.range_deg = 540; }, true);
+        assert_eq!(m.epoch, 1);
+        // bump_epoch=false leaves the epoch alone but still changes the config.
+        m.update_config(|c| { c.range_deg = 720; }, false);
+        assert_eq!(m.epoch, 1);
+        assert_eq!(m.config.range_deg, 720);
+        m.reset_steering();
+        assert_eq!((m.config.range_deg, m.config.sensitivity, m.config.deadzone_pct10), (900, 100, 0));
+        assert_eq!(m.epoch, 2);
+        assert!(!m.has_unsaved_changes());
+        m.update_config(|c| { c.range_deg = 360; }, false);
+        m.reset_all();
+        assert_eq!(m.config, HoriConfig::default());
+        assert_eq!(m.epoch, 3);
+        // Generation is preserved by updates and resets.
+        m.config.generation = 7;
+        m.update_config(|c| { c.range_deg = 540; }, true);
+        assert_eq!(m.config.generation, 7);
+        m.reset_all();
+        assert_eq!(m.config.generation, 7);
+    }
+
+    #[test]
+    fn remap_clamps_bounds() {
+        let arc = demo_model();
+        let mut m = arc.lock().unwrap();
+        m.set_remap(0, 5);
+        assert_eq!(m.config.remap[0], 5);
+        assert_eq!(m.epoch, 0, "remap edits do not bump the epoch");
+        m.set_remap(0, 999);
+        assert_eq!(m.config.remap[0], 255);
+        m.set_remap(1, -7);
+        assert_eq!(m.config.remap[1], 0);
+        let before = m.config.clone();
+        m.set_remap(17, 3);
+        m.set_remap(usize::MAX, 3);
+        assert_eq!(m.config, before);
+        assert_eq!(m.config.remap.len(), 17);
+        assert!(m.has_unsaved_changes());
+    }
+
+    #[test]
+    fn calibration_math_and_limits() {
+        let arc = demo_model();
+        let mut m = arc.lock().unwrap();
+        m.live.raw_steer = 32767;
+        m.zero_center();
+        assert_eq!(m.config.steer_center, 30000);
+        // Zero Center only widens the lock span; it never narrows existing locks.
+        assert!(m.config.steer_left as i32 <= 29000);
+        assert!(m.config.steer_right as i32 >= 31000);
+        m.config.steer_left = 32767; // bad left lock: must be pushed to center-1000
+        m.config.steer_right = -32768; // bad right lock: must be pushed to center+1000
+        m.zero_center();
+        assert_eq!(m.config.steer_left, 29000);
+        assert_eq!(m.config.steer_right, 31000);
+        m.live.raw_steer = -32768;
+        m.zero_center();
+        assert_eq!(m.config.steer_center, -30000);
+        assert_eq!(m.config.steer_left, -31000, "left lock moved to center-1000");
+        assert_eq!(m.config.steer_right, 31000, "right lock already above center+1000");
+        m.live.raw_steer = 0;
+        m.set_left_lock();
+        assert_eq!(m.config.steer_left, -31000);
+        m.live.raw_steer = -32768;
+        m.set_right_lock();
+        assert_eq!(m.config.steer_right, -29000);
+        m.live.raw_steer = 32767;
+        m.set_left_lock();
+        assert_eq!(m.config.steer_left, -31000, "left lock stays 1000 below center");
+        m.reset_calibration();
+        assert_eq!((m.config.steer_center, m.config.steer_left, m.config.steer_right), (0, -32768, 32767));
+        assert!(!m.has_unsaved_changes());
+    }
+
+    #[test]
+    fn calibration_needs_wheel_input() {
+        // No data yet: rawSteer is 0, so a saved center far from zero must not
+        // let Zero Center or the lock buttons write a bogus value.
+        let arc = demo_model();
+        let mut m = arc.lock().unwrap();
+        m.live = HoriState::zero();
+        m.config.steer_center = 5000;
+        m.saved_config = m.config.clone();
+        let before = m.config.clone();
+        m.zero_center();
+        m.set_left_lock();
+        m.set_right_lock();
+        assert_eq!(m.config, before);
+        assert_eq!(m.epoch, 0);
+    }
+
+    #[test]
+    fn save_sets_flash_and_clears_unsaved() {
+        let arc = demo_model();
+        let mut m = arc.lock().unwrap();
+        m.save();
+        assert!(m.saved_flash_until.is_some());
+        assert!(m.saved_flash_until.unwrap() > Instant::now());
+        m.update_config(|c| { c.range_deg = 540; }, true);
+        assert!(m.has_unsaved_changes());
+        m.save();
+        assert_eq!(m.saved_config.range_deg, 540);
+        assert!(!m.has_unsaved_changes());
+        let p = payload(&mut m);
+        assert_eq!(p["savedFlash"], true);
+        assert_eq!(p["hasUnsaved"], false);
+        assert_eq!(p["config"]["rangeDeg"], 540);
+    }
+
+    #[test]
+    fn logs_epoch_only_bumps_on_change() {
+        let arc = demo_model();
+        let mut m = arc.lock().unwrap();
+        let e1 = m.log_epoch;
+        assert!(e1 >= 1);
+        assert!(m.log_text.contains(&format!("started ({})", store::bundle_version())));
+        assert!(m.log_text.contains("===== APP LOG ====="));
+        m.refresh_logs();
+        assert_eq!(m.log_epoch, e1);
+        m.tab = "logs";
+        m.refresh_logs();
+        assert_eq!(m.log_epoch, e1);
+        m.clear_driver_log(); // demo: no-op, must not panic or bump the epoch
+        assert_eq!(m.log_epoch, e1);
+        let p = payload(&mut m);
+        assert!(p["logs"].is_string());
+        let p2 = payload(&mut m);
+        assert!(p2["logs"].is_null());
+    }
+
+    #[test]
+    fn setup_flow_demo_detected_then_continue() {
+        let arc = Arc::new(Mutex::new(Model::new(true, "test", false)));
+        let mut m = arc.lock().unwrap();
+        m.start(&arc);
+        assert!(matches!(m.setup, SetupState::WheelDetected(_)));
+        assert!(!m.is_ready());
+        assert!(!m.has_unsaved_changes());
+        assert!(m.info.is_some());
+        m.continue_to_app(&arc);
+        assert!(m.is_ready());
+        assert_eq!(m.tab, "test");
+        assert!(!m.has_unsaved_changes());
+        // Tick must be safe with a ready demo model.
+        m.tick(&arc);
+        m.tick(&arc);
+        let p = payload(&mut m);
+        assert_eq!(p["setup"]["kind"], "ready");
+        assert_eq!(p["tab"], "test");
+        // check_again in demo keeps the ready state once continued.
+        m.check_again(&arc);
+        assert!(m.is_ready());
+    }
+
+    #[test]
+    fn version_compare_edges() {
+        use crate::models::{compare_versions, compare_versions_simple, is_newer, normalize_version};
+        assert_eq!(compare_versions("1.0.10", "1.0.9"), 1);
+        assert_eq!(compare_versions("1.0.9", "1.0.10"), -1);
+        assert_eq!(compare_versions("v1.0.1", "1.0.1"), 0);
+        assert_eq!(compare_versions("1.0.1.1", "1.0.1"), 1);
+        assert_eq!(compare_versions("1.0.1", "1.0.1.0"), 0);
+        assert_eq!(compare_versions("01.2", "1.2"), 0);
+        assert_eq!(compare_versions("2.0", "1.99.99"), 1);
+        assert!(is_newer("1.0.1", "1.0.0"));
+        assert!(!is_newer("1.0.1", "1.0.1"));
+        assert!(!is_newer("1.0.0", "1.0.10"));
+        assert!(is_newer("1.0.1", "1.0.1-rc1"));
+        assert_eq!(normalize_version(" v1.0.0 "), "1.0.0");
+        assert_eq!(compare_versions_simple("1.0.10", "1.0.9"), 1);
+    }
+
+    #[test]
+    fn update_state_json_round_trip() {
+        use crate::update::UpdateState;
+        let st = UpdateState {
+            last_check: Some("2026-12-24T22:00:00Z".into()),
+            staged_version: Some("1.0.2".into()),
+            installed_version: None,
+            last_attempt_version: Some("1.0.2".into()),
+            last_attempt_at: Some("2026-12-24T22:00:00Z".into()),
+        };
+        let s = serde_json::to_string_pretty(&st).unwrap();
+        let v: Value = serde_json::from_str(&s).unwrap();
+        assert_eq!(v["lastCheck"], "2026-12-24T22:00:00Z");
+        assert_eq!(v["stagedVersion"], "1.0.2");
+        assert!(v.get("installedVersion").is_none());
+        let back: UpdateState = serde_json::from_str(&s).unwrap();
+        assert_eq!(back.last_check, st.last_check);
+        assert_eq!(back.staged_version, st.staged_version);
+        assert_eq!(back.installed_version, None);
+        assert_eq!(back.last_attempt_version, st.last_attempt_version);
+        assert_eq!(back.last_attempt_at, st.last_attempt_at);
+        // Unknown fields and nulls are tolerated (forward compatible).
+        let back: UpdateState = serde_json::from_str(r#"{"lastCheck":null,"future":1}"#).unwrap();
+        assert_eq!(back.last_check, None);
+        assert_eq!(back.staged_version, None);
+        assert_eq!(back.installed_version, None);
+    }
 }

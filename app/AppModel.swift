@@ -184,7 +184,8 @@ final class AppModel: NSObject, ObservableObject {
         }
         if let info = client.openAndGetInfo() {
             self.info = info
-            if didContinue {
+            if didContinue || CommandLine.arguments.contains("--skip-setup") {
+                didContinue = true
                 if !isReady {
                     restoreConfigForConnection()
                     AppLog.log("Wheel connected: \(info.model) (driver \(info.version))")
@@ -412,6 +413,7 @@ final class AppModel: NSObject, ObservableObject {
     // Int16 (raw is ±32767).  Center is clamped to ±30000 like the kext.
 
     func zeroCenter() {
+        guard live.hasEverHadInput else { return }
         let raw = Int(live.rawSteer)
         updateConfig { c in
             let center = min(30000, max(-30000, raw))
@@ -426,6 +428,7 @@ final class AppModel: NSObject, ObservableObject {
     }
 
     func setLeftLock() {
+        guard live.hasEverHadInput else { return }
         let raw = Int(live.rawSteer)
         updateConfig { c in
             let center = Int(c.steerCenter)
@@ -435,6 +438,7 @@ final class AppModel: NSObject, ObservableObject {
     }
 
     func setRightLock() {
+        guard live.hasEverHadInput else { return }
         let raw = Int(live.rawSteer)
         updateConfig { c in
             let center = Int(c.steerCenter)
@@ -448,6 +452,7 @@ final class AppModel: NSObject, ObservableObject {
         if demoMode {
             savedConfig = config
             savedFlash = true
+            announce("Saved to driver")
             savedFlashWork?.cancel()
             let work = DispatchWorkItem { [weak self] in self?.savedFlash = false }
             savedFlashWork = work
@@ -474,10 +479,20 @@ final class AppModel: NSObject, ObservableObject {
         }
         AppLog.log("Saved settings to driver: \(fresh.summary)")
         savedFlash = true
+        announce("Saved to driver")
         savedFlashWork?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.savedFlash = false }
         savedFlashWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.8, execute: work)
+    }
+
+    /// VoiceOver announcement for short status changes (the same text the web
+    /// UI puts in its live region).
+    private func announce(_ text: String) {
+        let target: Any = NSApp.mainWindow ?? NSApplication.shared
+        NSAccessibility.post(element: target, notification: .announcementRequested,
+                             userInfo: [.announcement: text,
+                                        .priority: NSAccessibilityPriorityLevel.medium.rawValue])
     }
 
     // MARK: Logs
@@ -509,6 +524,7 @@ final class AppModel: NSObject, ObservableObject {
         NSPasteboard.general.setString(logText, forType: .string)
         AppLog.log("Logs copied to clipboard (\(logText.count) characters)")
         copyFlash = true
+        announce("Logs copied")
         copyFlashWork?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.copyFlash = false }
         copyFlashWork = work

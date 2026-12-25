@@ -27,11 +27,15 @@ struct TestView: View {
 
     private var nearCenter: Bool { restDistance < span * 0.05 }
 
+    // Locks need real wheel input: with no data rawSteer is 0 and a saved
+    // center far from zero would otherwise enable a lock with a bogus value.
     private var canSetLeft: Bool {
+        model.live.hasEverHadInput &&
         Double(model.live.rawSteer) < Double(model.config.steerCenter) - span * 0.10
     }
 
     private var canSetRight: Bool {
+        model.live.hasEverHadInput &&
         Double(model.live.rawSteer) > Double(model.config.steerCenter) + span * 0.10
     }
 
@@ -66,7 +70,7 @@ struct TestView: View {
                     if !model.live.hasRecentInput {
                         Text("Waiting for wheel data…")
                             .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(Color.horiAmber)
+                            .foregroundStyle(Color.horiAmberInk)
                     }
                 }
 
@@ -89,7 +93,7 @@ struct TestView: View {
         let hasData = model.live.hasRecentInput
         let drifting = hasData && nearCenter && abs(Int(model.live.outLX)) > 400
         let resting = hasData && nearCenter && !drifting
-        let color: Color = drifting ? .horiAmber : (resting ? .horiGreen : .horiBlue)
+        let color: Color = drifting ? .horiAmberInk : (resting ? .horiGreenInk : .horiBlue)
         let icon = drifting ? "exclamationmark.triangle.fill" : (resting ? "checkmark.circle.fill" : "arrow.left.and.right.circle.fill")
         let text: String
         if !model.live.hasEverHadInput {
@@ -203,7 +207,7 @@ struct TestView: View {
                 .font(.system(size: 11, weight: .bold, design: .rounded))
                 .foregroundStyle(.white)
                 .frame(width: 20, height: 20)
-                .background(Circle().fill(Color.horiAccent.opacity(enabled ? 1 : 0.35)))
+                .background(Circle().fill(Color.horiAccentFill.opacity(enabled ? 1 : 0.35)))
                 .animation(.easeOut(duration: 0.15), value: enabled)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
@@ -326,7 +330,7 @@ struct TestView: View {
             Text(value)
                 .font(.system(size: 15, weight: .bold, design: .rounded))
                 .monospacedDigit()
-                .foregroundStyle(accent ? Color.horiAccent : .primary)
+                .foregroundStyle(accent ? Color.horiAccentInk : .primary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 6)

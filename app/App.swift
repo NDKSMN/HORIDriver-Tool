@@ -165,7 +165,7 @@ struct SidebarTabButton: View {
             HStack(spacing: 10) {
                 Image(systemName: tab.icon)
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(selected ? Color.horiAccent : .secondary)
+                    .foregroundStyle(selected ? Color.horiAccentInk : .secondary)
                     .frame(width: 20)
                 Text(tab.title)
                     .font(.system(size: 13, weight: selected ? .semibold : .medium))
@@ -173,7 +173,7 @@ struct SidebarTabButton: View {
                 Spacer(minLength: 0)
                 if selected {
                     Circle()
-                        .fill(Color.horiAccent)
+                        .fill(Color.horiAccentInk)
                         .frame(width: 6, height: 6)
                         .transition(.scale.combined(with: .opacity))
                 }
@@ -187,6 +187,7 @@ struct SidebarTabButton: View {
             .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.15), value: selected)
         .animation(.easeOut(duration: 0.15), value: hovering)
@@ -277,7 +278,7 @@ struct TopBarView: View {
             } else if model.savedFlash {
                 Text("Saved to driver")
                     .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(Color.horiGreen)
+                    .foregroundStyle(Color.horiGreenInk)
                     .transition(.opacity)
             }
 
@@ -399,7 +400,7 @@ struct SetupView: View {
                     title: "Restart your Mac",
                     message: restartMessage(installed: installed, loaded: loaded),
                     icon: "checkmark.seal.fill",
-                    iconColor: .horiGreen,
+                    iconColor: .horiGreenInk,
                     primaryTitle: "Restart Mac",
                     primaryAction: { model.restartMac() },
                     secondaryTitle: "Check Again",
@@ -443,7 +444,7 @@ struct SetupView: View {
     }
 
     private func setupCard(badge: String, title: String, message: String, icon: String,
-                           iconColor: Color = .horiAccent, primaryTitle: String,
+                           iconColor: Color = .horiAccentInk, primaryTitle: String,
                            primaryAction: @escaping () -> Void, secondaryTitle: String,
                            secondaryAction: @escaping () -> Void) -> some View {
         VStack(spacing: 16) {
@@ -493,7 +494,7 @@ struct SetupView: View {
             Text("WHEEL DETECTED")
                 .font(.system(size: 10.5, weight: .bold))
                 .tracking(1.2)
-                .foregroundStyle(Color.horiGreen)
+                .foregroundStyle(Color.horiGreenInk)
             Text(info.model)
                 .font(.system(size: 22, weight: .bold))
                 .multilineTextAlignment(.center)

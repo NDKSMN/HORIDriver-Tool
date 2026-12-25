@@ -46,7 +46,7 @@ struct SensitivityView: View {
                             if !model.live.hasRecentInput {
                                 Text(model.live.hasEverHadInput ? "No recent input" : "Waiting for wheel data…")
                                     .font(.system(size: 11, weight: .medium))
-                                    .foregroundStyle(Color.horiAmber)
+                                    .foregroundStyle(Color.horiAmberInk)
                             } else {
                                 HStack(spacing: 5) {
                                     Circle().fill(Color.horiGreen).frame(width: 6, height: 6)
@@ -95,7 +95,7 @@ struct SensitivityView: View {
                                                 .padding(.vertical, 4)
                                                 .background(
                                                     Capsule().fill(Int(model.config.rangeDeg) == deg
-                                                                   ? Color.horiAccent
+                                                                   ? Color.horiAccentFill
                                                                    : Color.primary.opacity(0.06))
                                                 )
                                         }
@@ -159,7 +159,7 @@ struct SensitivityView: View {
             Text(value)
                 .font(.system(size: 15, weight: .bold, design: .rounded))
                 .monospacedDigit()
-                .foregroundStyle(accent ? Color.horiAccent : .primary)
+                .foregroundStyle(accent ? Color.horiAccentInk : .primary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 10)

@@ -106,7 +106,7 @@ struct RemapRow: View {
         HStack(spacing: 12) {
             ZStack {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(rawActive ? Color.horiAccent : Color.primary.opacity(0.07))
+                    .fill(rawActive ? Color.horiAccentFill : Color.primary.opacity(0.07))
                 if control.isPedal && rawLevel > 0.02 && !rawActive {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .fill(Color.horiAccent.opacity(0.35 * rawLevel))
@@ -127,7 +127,7 @@ struct RemapRow: View {
                 Text(liveCaption)
                     .font(.system(size: 10.5, weight: .medium, design: .rounded))
                     .monospacedDigit()
-                    .foregroundStyle(rawActive ? Color.horiAccent : .secondary)
+                    .foregroundStyle(rawActive ? Color.horiAccentInk : .secondary)
             }
 
             Spacer(minLength: 8)
@@ -135,7 +135,7 @@ struct RemapRow: View {
             if isChanged {
                 Image(systemName: "arrow.right")
                     .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(Color.horiAccent)
+                    .foregroundStyle(Color.horiAccentInk)
                     .transition(.opacity.combined(with: .scale))
             }
 
