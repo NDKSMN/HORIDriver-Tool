@@ -30,8 +30,8 @@ let knownOptions: Set<String> = [
     "--background-agent", "--check-updates", "--stage-update", "--apply-config",
     "--demo", "--skip-setup", "--tab",
 ]
-if arguments.dropFirst().contains(where: { $0.hasPrefix("--") && !knownOptions.contains($0) }) {
-    let bad = arguments.dropFirst().first { $0.hasPrefix("--") && !knownOptions.contains($0) } ?? ""
+if arguments.dropFirst().contains(where: { $0.hasPrefix("--") && $0 != "--" && !knownOptions.contains($0) }) {
+    let bad = arguments.dropFirst().first { $0.hasPrefix("--") && $0 != "--" && !knownOptions.contains($0) } ?? ""
     FileHandle.standardError.write(Data("unknown option: \(bad)\nRun with --help for usage.\n".utf8))
     exit(2)
 }

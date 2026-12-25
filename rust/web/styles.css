@@ -252,6 +252,7 @@ svg.ic { display: block; flex: none; }
 .picker option { background: var(--card); color: var(--text); }
 .picker:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 input[type="range"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
+button:focus-visible, .log-box:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .foot-row { display: flex; align-items: center; gap: 10px; padding-bottom: 8px; }
 .foot-row .note { margin-left: auto; font-size: 11.5px; color: var(--t2); text-align: right; }
