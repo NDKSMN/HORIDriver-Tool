@@ -778,13 +778,18 @@ function updateAlert(msg) {
 }
 
 // Give focus back to the control that had it before the alert, or to the
-// selected tab when that control is gone.
+// selected tab (or first enabled button) when that control is gone.  When
+// nothing can take focus (for example a setup screen with only a spinner),
+// move focus out of the hidden dialog.
 function restoreAlertFocus() {
   const el = alertReturnFocus;
   alertReturnFocus = null;
   if (el && el.isConnected && !el.disabled && el.offsetParent !== null) { el.focus({ preventScroll: true }); return; }
-  const tab = document.querySelector('.tab-btn.sel');
-  if (tab) tab.focus({ preventScroll: true });
+  const fallback = document.querySelector('.tab-btn.sel') || document.querySelector('#root button:not([disabled])');
+  if (fallback) { fallback.focus({ preventScroll: true }); return; }
+  const a = document.getElementById('alert');
+  const active = document.activeElement;
+  if (a && active && a.contains(active) && typeof active.blur === 'function') active.blur();
 }
 
 // Close the alert at once; a push that was already in flight with the same

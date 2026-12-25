@@ -189,7 +189,7 @@ The app installs only the kext. If the wheel is not detected after a restart or 
 1. **Driver check** — the app tries to talk to the driver through its user client.
    - Nothing installed → the app **starts installing the bundled kext right away** (one admin prompt). If the prompt is cancelled, **“Install Now?”** stays on screen.
    - Installed but waiting for a restart → **“Restart your Mac”** with a **Restart Mac** button.
-   - Driver ready but no wheel → **“Connect your HORI wheel”** and it continues by itself when the wheel appears.
+   - Driver ready but no wheel → **“Driver <version> is ready”** with “Connect your HORI wheel…” and it continues by itself when the wheel appears.
 2. **Wheel detected** — shows the model (read from the wheel's USB product string), USB ID, driver version, output mode and FFB status. Press **Continue**.
 3. You are in the app. The sidebar shows the live connection state and the model at all times, with the version at the bottom.
 
@@ -323,7 +323,7 @@ flowchart LR
 
 ### App (`HORIDriver Tool.app`)
 
-- Native SwiftUI app built with `swiftc` only (no Xcode project).
+- Native SwiftUI app built with `swiftc` only (no Xcode project). The Rust edition (`rust/`) shows the same UI written in HTML, CSS and JavaScript inside a WKWebView window.
 - Talks to the driver with `IOServiceOpen` + `IOConnectCallStructMethod`; blobs are encoded/decoded byte-by-byte so C padding cannot break it.
 - Hidden `--demo` flag runs the UI with simulated input for screenshots and UI tests; `--check-updates` and `--stage-update` test the update feed.
 - Config, info and state blobs are validated in both directions: invalid remaps, ranges, sensitivity, deadzone and calibration values are clamped or reset to safe defaults.
@@ -442,7 +442,7 @@ HORIGIPWeelMacDriver/
 <details>
 <summary><b>Is it safe to remove the driver?</b></summary>
 
-Yes. Delete `/Library/Extensions/HORIGIPWheel.kext`, delete `~/Library/Application Support/HORIDriverTool/`, and remove `~/Library/LaunchAgents/com.local.horidrivertool.agent.plist`. Run `kmutil load` / restart afterwards. Uninstalling the app does not delete the kext by itself.
+Yes. Delete `/Library/Extensions/HORIGIPWheel.kext`, delete `~/Library/Application Support/HORIDriverTool/`, and remove `~/Library/LaunchAgents/com.local.horidrivertool.agent.plist`. Then restart your Mac. Uninstalling the app does not delete the kext by itself.
 </details>
 
 <details>
