@@ -186,6 +186,8 @@ enum UpdateChecker {
             guard let data = try? Data(contentsOf: url) else { return nil }
             return parseRelease(data)
         }
+        // Network URLs must be HTTPS.
+        guard url.scheme?.lowercased() == "https" else { return nil }
         var request = URLRequest(url: url, timeoutInterval: 20)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("HORIDriverTool/\(currentVersion)", forHTTPHeaderField: "User-Agent")
@@ -197,7 +199,8 @@ enum UpdateChecker {
             defer { semaphore.signal() }
             guard let data = data,
                   let http = response as? HTTPURLResponse,
-                  (200..<300).contains(http.statusCode) else { return }
+                  (200..<300).contains(http.statusCode),
+                  response?.url?.scheme?.lowercased() == "https" else { return }
             let parsed = parseRelease(data)
             lock.lock()
             result = parsed
@@ -253,6 +256,10 @@ enum UpdateChecker {
                 return "cannot copy update zip: \(error.localizedDescription)"
             }
         } else {
+            // Only HTTPS: the asset URL comes from the release feed.
+            guard assetURL.scheme?.lowercased() == "https" else {
+                return "download failed: the update URL is not HTTPS"
+            }
             let semaphore = DispatchSemaphore(value: 0)
             let lock = NSLock()
             var downloadError: String?
@@ -269,6 +276,10 @@ enum UpdateChecker {
                 }
                 guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
                     fail("server returned \((response as? HTTPURLResponse)?.statusCode ?? 0)")
+                    return
+                }
+                guard (response?.url?.scheme ?? "").lowercased() == "https" else {
+                    fail("server redirected to a non-HTTPS URL")
                     return
                 }
                 guard let tempURL = tempURL else {

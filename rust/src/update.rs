@@ -219,15 +219,27 @@ fn file_url_path(url: &str) -> Option<PathBuf> {
     Some(PathBuf::from(std::ffi::OsString::from_vec(out)))
 }
 
+/// Network URLs must be HTTPS; only the test feed override may use file://.
+fn network_url_ok(url: &str) -> bool {
+    url.starts_with("https://")
+}
+
 pub fn fetch_latest_release() -> Option<ReleaseInfo> {
     let url = UpdateConfig::releases_url();
     if let Some(path) = file_url_path(&url) {
         let data = fs::read(path).ok()?;
         return parse_release(&data);
     }
+    if !network_url_ok(&url) {
+        return None;
+    }
     let out = std::process::Command::new("/usr/bin/curl")
         .args([
             "-fsSL",
+            "--proto",
+            "=https",
+            "--proto-redir",
+            "=https",
             "--max-time",
             "25",
             "-H",
@@ -311,8 +323,12 @@ fn stage_inner(release: &ReleaseInfo, asset_url: &str, allow_same_as_current: bo
     if let Some(path) = file_url_path(asset_url) {
         fs::copy(&path, &zip_url).map_err(|e| format!("cannot copy update zip: {}", e))?;
     } else {
+        // Only HTTPS: the asset URL comes from the release feed.
+        if !network_url_ok(asset_url) {
+            return Err("download failed: the update URL is not HTTPS".to_string());
+        }
         let status = std::process::Command::new("/usr/bin/curl")
-            .args(["-fsSL", "--max-time", "600", "-o"])
+            .args(["-fsSL", "--proto", "=https", "--proto-redir", "=https", "--max-time", "600", "-o"])
             .arg(&zip_url)
             .arg("--")
             .arg(asset_url)
@@ -870,6 +886,15 @@ mod tests {
         // guard aborts (exit 29) before anything is touched.
         assert!(make_install_script_for(&app, "").contains("[ -z \"\" ]"));
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn network_urls_must_be_https() {
+        assert!(network_url_ok("https://github.com/a/b.zip"));
+        assert!(!network_url_ok("http://github.com/a/b.zip"));
+        assert!(!network_url_ok("ftp://example.com/a.zip"));
+        assert!(!network_url_ok("file:///tmp/a.zip"));
+        assert!(!network_url_ok(""));
     }
 
     #[test]
