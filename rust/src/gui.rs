@@ -625,11 +625,12 @@ impl Model {
     // MARK: Install / restart
 
     fn install_driver(&mut self, arc: &Arc<Mutex<Model>>) {
-        if self.busy_installing {
+        // Demo mode is a preview only: it must never start a real install.
+        if self.busy_installing || self.demo {
             return;
         }
         let source = driver::install_source();
-        store::app_log(&format!("Installing driver (source: {})", source.as_deref().unwrap_or("not found")));
+        store::app_log("Installing bundled driver");
         let source = match source {
             Some(s) => s,
             None => {
@@ -653,7 +654,7 @@ impl Model {
                     store::app_log(&format!("Install failed: {}", e));
                     m.alert_message = Some(format!("Install failed: {}", e));
                 }
-                Ok(()) => store::app_log(&format!("Driver installed from {}", source)),
+                Ok(()) => store::app_log("Driver installed"),
             }
             m.setup = SetupState::Checking;
             m.refresh_setup(&arc2);
@@ -661,6 +662,10 @@ impl Model {
     }
 
     fn restart_mac(&mut self) {
+        // Demo mode is a preview only: it must never ask to restart the Mac.
+        if self.demo {
+            return;
+        }
         store::app_log("Restart requested from app");
         std::thread::spawn(|| {
             let script = "do shell script \"(sleep 1; /sbin/shutdown -r now) >/dev/null 2>&1 &\" with administrator privileges";

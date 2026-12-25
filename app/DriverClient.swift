@@ -270,7 +270,8 @@ enum DriverInstall {
         guard let digest = UpdateChecker.treeDigest(source) else {
             return "could not read the kext files"
         }
-        let scriptPath = NSTemporaryDirectory() + "horidriver_install_\(getpid())_\(UUID().uuidString).sh"
+        let scriptPath = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("horidriver_install_\(getpid())_\(UUID().uuidString).sh").path
         let script = """
         #!/bin/bash
         set -u

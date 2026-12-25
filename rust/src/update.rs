@@ -278,7 +278,8 @@ pub fn download_and_stage(release: &ReleaseInfo, allow_same_as_current: bool) ->
     // A release without a usable asset must not leave an older staged update behind.
     clear_staging();
     let asset_url = release.asset_url.clone().ok_or_else(|| "the release has no .zip asset".to_string())?;
-    store::agent_log(&format!("Downloading update {} from {}", release.version, asset_url));
+    let asset_label = release.asset_name.clone().unwrap_or_else(|| "asset".to_string());
+    store::agent_log(&format!("Downloading update {} from {}", release.version, asset_label));
     fs::create_dir_all(store::staging_dir()).map_err(|e| format!("cannot create staging folder: {}", e))?;
 
     let result = stage_inner(release, &asset_url, allow_same_as_current);
