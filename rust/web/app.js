@@ -89,7 +89,8 @@ const S = {
 let lastPushedTab = null;
 let pendingTab = null;
 let pendingTabAt = 0;
-let dismissedAlert = null;
+let dismissedAlerts = new Set();
+let openAlerts = new Set();
 let alertReturnFocus = null;
 let lastWheelAnnounce = null;
 let lastShell = '';
@@ -170,7 +171,7 @@ function sidebarHtml() {
   const driverVersion = (info && info.version) || '1.0.1';
   const tabs = TABS.map(t => {
     const sel = S.tab === t.id;
-    return '<button class="tab-btn' + (sel ? ' sel' : '') + '" id="tabbtn-' + t.id + '" role="tab" aria-selected="' + (sel ? 'true' : 'false') + '" aria-controls="tabpanel-' + t.id + '" tabindex="' + (sel ? '0' : '-1') + '" data-tab="' + t.id + '">' +
+    return '<button class="tab-btn' + (sel ? ' sel' : '') + '" id="tabbtn-' + t.id + '" role="tab" aria-selected="' + (sel ? 'true' : 'false') + '" tabindex="' + (sel ? '0' : '-1') + '" data-tab="' + t.id + '">' +
       '<span class="tab-icon">' + icon(t.icon, 14) + '</span>' +
       '<span>' + esc(t.title) + '</span>' +
       (sel ? '<span class="tab-dot"></span>' : '') +
@@ -748,10 +749,12 @@ function updateAlert(msg) {
     if (msg === null || msg === undefined || msg === '') {
       // Rust confirmed there is no alert: a later alert with the same text
       // must show again.
-      dismissedAlert = null;
+      dismissedAlerts.clear();
+      openAlerts.clear();
       S.alert = null;
-    } else if (msg !== dismissedAlert) {
+    } else if (!dismissedAlerts.has(msg)) {
       S.alert = msg;
+      openAlerts.add(msg);
     }
   }
   const a = document.getElementById('alert');
@@ -788,7 +791,9 @@ function restoreAlertFocus() {
 // text must not pop it open again before Rust confirms the dismissal.
 function dismissAlert() {
   if (!S.alert) return;
-  dismissedAlert = S.alert;
+  dismissedAlerts.add(S.alert);
+  openAlerts.forEach(m => dismissedAlerts.add(m));
+  openAlerts.clear();
   S.alert = null;
   const a = document.getElementById('alert');
   const wasOpen = a && !a.hidden;
@@ -800,6 +805,14 @@ function dismissAlert() {
 function render() {
   const root = document.getElementById('root');
   if (!root) return;
+  // Remember whether keyboard focus was inside the view that is rebuilt, so
+  // a Rust-driven change (tab, setup, info) does not drop focus to <body>.
+  const active = document.activeElement;
+  const focusInView = !!(active && active !== document.body && active.dataset && root.contains(active));
+  const focusTab = focusInView && active.closest ? active.closest('.tab-btn') : null;
+  const focusId = focusInView ? active.id : '';
+  const focusPick = focusInView && active.dataset.pick !== undefined ? active.dataset.pick : null;
+  const focusSlider = focusInView && active.dataset.slider ? active.dataset.slider : null;
   const ready = S.setup && S.setup.kind === 'ready';
   root.innerHTML = ready ? mainView() : setupView();
   if (ready && S.tab === 'logs') {
@@ -814,6 +827,14 @@ function render() {
   syncAllUi();
   updateLive();
   updateAlert();
+  if (focusInView) {
+    let target = null;
+    if (focusTab) target = document.querySelector('.tab-btn.sel');
+    else if (focusPick !== null) target = document.querySelector('select[data-pick="' + focusPick + '"]');
+    else if (focusSlider) target = document.querySelector('input[data-slider="' + focusSlider + '"]');
+    else if (focusId) target = document.getElementById(focusId);
+    if (target && document.activeElement !== target) target.focus({ preventScroll: true });
+  }
 }
 
 // ---------- Incoming state from Rust ----------
@@ -838,7 +859,7 @@ function applyPush(p, force) {
   // Take the tab from Rust only when Rust changed it. A push that was in
   // flight while the user clicked a tab must not flip the view back: while a
   // click waits for Rust's answer, only that answer may change the tab.
-  if (p.tab) {
+  if (p.tab && TABS.some(t => t.id === p.tab)) {
     if (pendingTab && Date.now() - pendingTabAt > 1500) pendingTab = null;
     if (pendingTab) {
       if (p.tab === pendingTab) {

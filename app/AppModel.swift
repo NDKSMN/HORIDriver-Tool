@@ -74,6 +74,7 @@ final class AppModel: NSObject, ObservableObject {
     private var didAutoInstall = false
     private var terminateObserver: NSObjectProtocol?
     private var savedFlashWork: DispatchWorkItem?
+    private var copyFlashWork: DispatchWorkItem?
 
     var isReady: Bool {
         if case .ready = setupState { return true }
@@ -508,7 +509,10 @@ final class AppModel: NSObject, ObservableObject {
         NSPasteboard.general.setString(logText, forType: .string)
         AppLog.log("Logs copied to clipboard (\(logText.count) characters)")
         copyFlash = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.copyFlash = false }
+        copyFlashWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.copyFlash = false }
+        copyFlashWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
     }
 
     func clearDriverLog() {

@@ -129,11 +129,16 @@ pub fn parse_release(data: &[u8]) -> Option<ReleaseInfo> {
     };
     let mut chosen: Option<&serde_json::Value> = None;
     if EDITION == "rust" {
-        for asset in assets {
-            let name = name_of(asset);
-            if name.ends_with(".zip") && (name.contains("horidriver") || name.contains("tool")) && !name.contains("kext") && is_rust_asset(&name) {
-                chosen = Some(asset);
-                break;
+        // Prefer the exact asset name before the looser name heuristics, so
+        // a decoy that only shares a prefix cannot win.
+        chosen = assets.iter().find(|a| name_of(a) == "horidrivertool_rust.zip");
+        if chosen.is_none() {
+            for asset in assets {
+                let name = name_of(asset);
+                if name.ends_with(".zip") && (name.contains("horidriver") || name.contains("tool")) && !name.contains("kext") && is_rust_asset(&name) {
+                    chosen = Some(asset);
+                    break;
+                }
             }
         }
         if chosen.is_none() {
@@ -319,6 +324,19 @@ fn stage_inner(release: &ReleaseInfo, asset_url: &str, allow_same_as_current: bo
     let kext_dir = app_dir.join("Contents/Resources/HORIGIPWheel.kext");
     if tree_has_link(&app_dir) {
         return Err("the downloaded update contains links where the app bundle is expected".to_string());
+    }
+
+    // `ditto` also writes entries that sit next to the app bundle (stray
+    // files, and traversal names it flattens into the staging folder): the
+    // update must contain only the app bundle (and our own zip copy).
+    if let Ok(entries) = fs::read_dir(store::staging_dir()) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name != APP_NAME && name != "update.zip" {
+                return Err("the downloaded update contains unexpected files".to_string());
+            }
+        }
     }
 
     let plist_path = staged_app_url().join("Contents/Info.plist");
@@ -680,6 +698,14 @@ fn install(staged: &str, state: &mut UpdateState) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exact_rust_zip_wins_over_decoy() {
+        let decoy = format!("HORIDriverTool_Rust{}.zip", "a".repeat(200));
+        let data = feed(&[&decoy, "HORIDriverTool_Rust.zip"]);
+        let rel = parse_release(&data).expect("release");
+        assert_eq!(rel.asset_name.as_deref(), Some("HORIDriverTool_Rust.zip"));
+    }
 
     #[test]
     fn tree_link_guard_walks_the_bundle() {

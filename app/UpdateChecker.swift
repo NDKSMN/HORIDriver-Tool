@@ -297,6 +297,15 @@ enum UpdateChecker {
         if bundleHasSymlink(stagedApp) {
             return "the downloaded update contains links where the app bundle is expected"
         }
+        // `ditto` also writes entries that sit next to the app bundle (stray
+        // files, and traversal names it flattens into the staging folder): the
+        // update must contain only the app bundle (and our own zip copy).
+        let allowedItems: Set<String> = [appName, zipURL.lastPathComponent]
+        if let items = try? FileManager.default.contentsOfDirectory(atPath: stagingDir.path) {
+            for item in items where !allowedItems.contains(item) {
+                return "the downloaded update contains unexpected files"
+            }
+        }
         let plistPath = stagedAppURL.appendingPathComponent("Contents/Info.plist").path
         guard let plistData = FileManager.default.contents(atPath: plistPath),
               let plist = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any],
@@ -355,7 +364,6 @@ enum UpdateChecker {
             + "\""
     }
 
-    /// True when the path itself (not a symlink) is a directory or a file.
     /// True when `url` or any entry inside it is a symbolic link.
     private static func bundleHasSymlink(_ url: URL) -> Bool {
         var st = stat()

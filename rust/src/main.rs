@@ -30,7 +30,7 @@ fn main() {
         "--background-agent", "--check-updates", "--stage-update", "--apply-config",
         "--demo", "--skip-setup", "--tab",
     ];
-    if let Some(bad) = args.iter().skip(1).find(|a| a.starts_with("--") && !KNOWN.contains(&a.as_str())) {
+    if let Some(bad) = args.iter().skip(1).find(|a| a.starts_with("--") && a.as_str() != "--" && !KNOWN.contains(&a.as_str())) {
         eprintln!("unknown option: {}\nRun with --help for usage.", bad);
         exit(2);
     }

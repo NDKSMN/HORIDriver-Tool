@@ -3,9 +3,16 @@ import Darwin
 
 /// App-side log file (~/Library/Logs/HORIDriverTool.log) and saved config file.
 enum AppLog {
-    static let logsDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Logs", isDirectory: true)
-    static let fileURL: URL = logsDirectory.appendingPathComponent("HORIDriverTool.log")
+    /// Logs live in ~/Library/Logs.  HORIDRIVER_SUPPORT_DIR keeps test runs
+    /// inside the isolated support folder (same as the Rust edition).
+    static var logsDirectory: URL {
+        if let override = ProcessInfo.processInfo.environment["HORIDRIVER_SUPPORT_DIR"], !override.isEmpty {
+            return URL(fileURLWithPath: override, isDirectory: true).appendingPathComponent("Logs", isDirectory: true)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Logs", isDirectory: true)
+    }
+    static var fileURL: URL { logsDirectory.appendingPathComponent("HORIDriverTool.log") }
 
     /// Set in hidden preview mode so test runs do not touch the real log.
     static var quiet = false

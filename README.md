@@ -268,10 +268,10 @@ No "Update now?" question is asked first — the worker downloads and installs b
 
 ```bash
 "/Applications/HORIDriver Tool.app/Contents/MacOS/HORIDriverTool" --check-updates
-# current=<version> latest=<version> newer=false asset=none kext=<version> kextNewer=false
+# current=<version> latest=<version> newer=false asset=HORIDriverTool-<version>.zip kext=<version> kextNewer=false
 ```
 
-(When a newer release exists, the Rust edition prints `asset=HORIDriverTool_Rust.zip` and the SwiftUI edition prints `asset=HORIDriverTool-<version>.zip`.)
+(The asset name is the zip for your edition: `HORIDriverTool_Rust.zip` for the Rust edition and `HORIDriverTool-<version>.zip` for the SwiftUI edition. It prints `asset=none` when the latest release has no zip for your edition or the release feed cannot be read.)
 
 ---
 
