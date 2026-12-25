@@ -296,6 +296,13 @@ fn tree_has_link(path: &std::path::Path) -> bool {
     false
 }
 
+/// A staged app version is accepted when it is newer than the running app, or
+/// equal to it for a kext-only update (allow_same).  Older releases are
+/// rejected: an update must never downgrade the app.
+fn version_allowed(staged: &str, current: &str, allow_same: bool) -> bool {
+    is_newer(staged, current) || (allow_same && compare_versions(staged, current) == 0)
+}
+
 fn stage_inner(release: &ReleaseInfo, asset_url: &str, allow_same_as_current: bool) -> Result<(), String> {
     for name in [APP_NAME, "update.zip", "staged_version.txt", "staged_digest.txt"] {
         let _ = fs::remove_file(store::staging_dir().join(name));
@@ -356,7 +363,7 @@ fn stage_inner(release: &ReleaseInfo, asset_url: &str, allow_same_as_current: bo
     if compare_versions(&staged_version, &release.version) != 0 {
         return Err(format!("the downloaded app version {} does not match release {}", staged_version, release.version));
     }
-    if !is_newer(&staged_version, &current_version()) && !allow_same_as_current {
+    if !version_allowed(&staged_version, &current_version(), allow_same_as_current) {
         return Err(format!("the downloaded app version {} is not newer than {}", staged_version, current_version()));
     }
     // Refuse a package built for the other edition (older zips have no marker).
@@ -712,7 +719,7 @@ pub fn tick_if_due() {
         clear_staging();
         state.staged_version = None;
         save_state(&state);
-        if let Err(error) = download_and_stage(&release, !app_needs) {
+        if let Err(error) = download_and_stage(&release, compare_versions(&release.version, &current_version()) == 0) {
             store::agent_log(&format!("Update {} download failed: {}", release.version, error));
             return;
         }
@@ -860,6 +867,15 @@ mod tests {
         // guard aborts (exit 29) before anything is touched.
         assert!(make_install_script_for(&app, "").contains("[ -z \"\" ]"));
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn staged_version_never_downgrades() {
+        assert!(version_allowed("1.0.2", "1.0.1", false));
+        assert!(!version_allowed("1.0.1", "1.0.1", false));
+        assert!(version_allowed("1.0.1", "1.0.1", true), "kext-only update may reuse the same app");
+        assert!(!version_allowed("1.0.0", "1.0.1", true), "an older app is rejected even for kext-only");
+        assert!(!version_allowed("1.0.0", "1.0.1", false));
     }
 
     #[test]

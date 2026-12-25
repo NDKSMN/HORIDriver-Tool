@@ -198,7 +198,10 @@ struct SidebarStatusCard: View {
     @EnvironmentObject var model: AppModel
 
     private var connected: Bool { model.isReady && model.live.active }
-    private var modelName: String { model.info?.model ?? "HORI Racing Wheel" }
+    private var modelName: String {
+        let v = model.info?.model ?? ""
+        return v.isEmpty ? "HORI Racing Wheel" : v
+    }
     private var driverVersion: String {
         let v = model.info?.version ?? ""
         return v.isEmpty ? UpdateChecker.currentVersion : v
