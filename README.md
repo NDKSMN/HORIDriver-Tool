@@ -374,6 +374,9 @@ bash app/make_dmg.sh          # -> dist/HORIDriverTool-<version>.dmg and dist/HO
 Useful commands:
 
 ```bash
+# Check docs, links, security files and shared version parity (also runs in CI)
+python3 .github/scripts/check_repo.py
+
 # Run the SwiftUI edition logic self-tests (no GUI, driver or network needed)
 bash app/tests/run_tests.sh
 
@@ -397,6 +400,10 @@ HORIGIPWeelMacDriver/
 │   ├── ISSUE_TEMPLATE/
 │   │   ├── bug_report.yml           # Bug report form (no security reports)
 │   │   └── config.yml               # Private security report + Discord links
+│   ├── scripts/
+│   │   └── check_repo.py            # Docs, links and edition version parity checks
+│   ├── workflows/
+│   │   └── ci.yml                   # Swift + Rust checks on every PR
 │   ├── PULL_REQUEST_TEMPLATE.md     # PR checks for both editions and docs
 │   └── dependabot.yml               # Weekly Cargo dependency PRs (Rust edition)
 ├── app/
@@ -500,7 +507,7 @@ Pull requests are welcome — clean code, small focused changes, no unrelated re
 
 1. Fork the repo and create a branch (`git checkout -b feat/my-change`). `main` is protected: **every fix goes through a pull request**, and direct pushes are blocked.
 2. Make the fix in both editions when they share the behavior, UI text, protocol, config or data (`app/` for SwiftUI and `rust/` for Rust), and update `README.md`, `SECURITY.md` and other repo data to match. If only one edition changed, say why in the PR.
-3. Run both test suites: `bash app/tests/run_tests.sh` and `(cd rust && cargo test)`. Build both editions (see [Building from source](#building-from-source)), then test with the wheel or `--demo` mode. Include logs/screenshots in the PR if useful.
+3. Run `python3 .github/scripts/check_repo.py`, the SwiftUI tests (`bash app/tests/run_tests.sh`) and the Rust tests (`(cd rust && cargo test)`). CI runs the same checks on every pull request, and `main` requires the **Swift + Rust checks** result before merge. Build both editions (see [Building from source](#building-from-source)), then test with the wheel or `--demo` mode. Include logs/screenshots in the PR if useful.
 4. Open a pull request describing **why** the change exists and what you tested; the PR template lists the checks.
 
 Found a bug? Report it in the feedback forum on the [Discord server](https://discord.gg/EqMHG4t8X2) or open an [issue](https://github.com/NDKSMN/HORIGIPWeelMacDriver/issues) with the output of **Copy Logs** from the app. Do not report security bugs in public — follow [`SECURITY.md`](SECURITY.md).
