@@ -109,40 +109,24 @@ enum SetupState: Equatable {
         if remapActive != s.remapActive { remapActive = s.remapActive }
     }
 
-    /// Raw physical state of a control. Reading a helper that touches only
-    /// `gipButtons` does not subscribe the view to steering or pedal changes.
+    // Thresholds live in `ControlRules` (Models.swift), shared with `HORIState`.
+    // The rule inputs are autoclosures, so reading `rawPressed(.a)` subscribes
+    // the view to `gipButtons` only, not to steering or pedal fields.
     func rawPressed(_ c: Control) -> Bool {
-        switch c {
-        case .guide: return guidePressed
-        case .brake: return rawBrake >= 512
-        case .gas: return rawGas >= 512
-        default: return c.gipBit != 0 && (gipButtons & c.gipBit) != 0
-        }
+        ControlRules.rawPressed(c, guide: guidePressed, gipButtons: gipButtons, rawBrake: rawBrake, rawGas: rawGas)
     }
 
     func rawLevel(_ c: Control) -> Double {
-        switch c {
-        case .brake: return min(1, max(0, Double(rawBrake) / 1023.0))
-        case .gas: return min(1, max(0, Double(rawGas) / 1023.0))
-        default: return rawPressed(c) ? 1 : 0
-        }
+        ControlRules.rawLevel(c, guide: guidePressed, gipButtons: gipButtons, rawBrake: rawBrake, rawGas: rawGas)
     }
 
     /// Final state sent to macOS (after remapping).
     func outputPressed(_ c: Control) -> Bool {
-        switch c {
-        case .brake: return hidLT >= 8
-        case .gas: return hidRT >= 8
-        default: return c.xboxBit != 0 && (hidButtons & c.xboxBit) != 0
-        }
+        ControlRules.outputPressed(c, hidButtons: hidButtons, hidLT: hidLT, hidRT: hidRT)
     }
 
     func outputLevel(_ c: Control) -> Double {
-        switch c {
-        case .brake: return min(1, max(0, Double(hidLT) / 255.0))
-        case .gas: return min(1, max(0, Double(hidRT) / 255.0))
-        default: return outputPressed(c) ? 1 : 0
-        }
+        ControlRules.outputLevel(c, hidButtons: hidButtons, hidLT: hidLT, hidRT: hidRT)
     }
 }
 
@@ -230,7 +214,7 @@ final class AppModel: NSObject, ObservableObject {
             refreshSetup()
         }
         // 12 Hz: every live SwiftUI update redraws the window backing store.
-        // 12 Hz keeps CPU near the Rust edition and still updates under 100 ms.
+        // 12 Hz keeps CPU near the Rust edition; the nominal period is 83 ms.
         let t = Timer(timeInterval: 1.0 / 12.0, target: self, selector: #selector(tick), userInfo: nil, repeats: true)
         RunLoop.main.add(t, forMode: .common)
         timer = t
