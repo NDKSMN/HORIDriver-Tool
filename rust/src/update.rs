@@ -245,7 +245,15 @@ pub fn fetch_latest_release() -> Option<ReleaseInfo> {
 // MARK: - Download + staging
 
 pub fn clear_staging() {
-    let _ = fs::remove_dir_all(store::staging_dir());
+    // A stale plain file (or symlink) at the staging path is removed too, so
+    // the next download can create the folder (same as Swift's removeItem).
+    let dir = store::staging_dir();
+    let is_dir = fs::symlink_metadata(&dir).map(|m| m.is_dir()).unwrap_or(false);
+    if is_dir {
+        let _ = fs::remove_dir_all(&dir);
+    } else {
+        let _ = fs::remove_file(&dir);
+    }
 }
 
 /// Download the release zip and unpack the app into the staging folder.

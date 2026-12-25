@@ -168,7 +168,7 @@ function sidebarHtml() {
   const connected = ready && !!live.active;
   const info = S.info;
   const modelName = (info && info.model) || 'HORI Racing Wheel';
-  const driverVersion = (info && info.version) || '1.0.1';
+  const driverVersion = (info && info.version) || S.version || '';
   const tabs = TABS.map(t => {
     const sel = S.tab === t.id;
     return '<button class="tab-btn' + (sel ? ' sel' : '') + '" id="tabbtn-' + t.id + '" role="tab" aria-selected="' + (sel ? 'true' : 'false') + '" tabindex="' + (sel ? '0' : '-1') + '" data-tab="' + t.id + '">' +
@@ -819,15 +819,28 @@ function render() {
   const focusPick = focusInView && active.dataset.pick !== undefined ? active.dataset.pick : null;
   const focusSlider = focusInView && active.dataset.slider ? active.dataset.slider : null;
   const ready = S.setup && S.setup.kind === 'ready';
+  // Rebuilding the view creates a new log box; keep the reading position when
+  // the user scrolled up (follow-tail off).
+  const oldBox = ready && S.tab === 'logs' ? document.getElementById('logBox') : null;
+  const oldScroll = oldBox && !followTail ? oldBox.scrollTop : 0;
   root.innerHTML = ready ? mainView() : setupView();
   if (ready && S.tab === 'logs') {
-    // Keep the reading position: only scroll when follow-tail is on.
     toggleJump();
     const logs = typeof S.logs === 'string' ? S.logs : '';
     const pre = document.getElementById('logText');
     if (pre) pre.textContent = logs.length ? logs : 'Loading logs…';
     setText('logLines', logLineCount(logs) + ' lines');
     if (followTail) requestAnimationFrame(scrollLogBottom);
+    else if (oldScroll > 0) {
+      const nb = document.getElementById('logBox');
+      if (nb) {
+        nb.scrollTop = oldScroll;
+        requestAnimationFrame(function () {
+          const again = document.getElementById('logBox');
+          if (again && !followTail) again.scrollTop = oldScroll;
+        });
+      }
+    }
   }
   syncAllUi();
   updateLive();
@@ -838,6 +851,9 @@ function render() {
     else if (focusPick !== null) target = document.querySelector('select[data-pick="' + focusPick + '"]');
     else if (focusSlider) target = document.querySelector('input[data-slider="' + focusSlider + '"]');
     else if (focusId) target = document.getElementById(focusId);
+    // The remembered control may be gone (for example a select on the tab
+    // that Rust just left): fall back to the selected tab.
+    if (!target) target = document.querySelector('.tab-btn.sel');
     if (target && document.activeElement !== target) target.focus({ preventScroll: true });
   }
 }
@@ -939,6 +955,9 @@ document.addEventListener('pointerdown', function (e) {
 });
 window.addEventListener('pointerup', onDragEnd);
 window.addEventListener('pointercancel', onDragEnd);
+// A release outside the window (Cmd+Tab while dragging) must not leave the
+// drag flag set: flush the buffered push when the window loses focus.
+window.addEventListener('blur', onDragEnd);
 
 // Arrow keys move between tabs (roving tabindex: only the selected tab is a Tab stop).
 document.addEventListener('keydown', function (e) {

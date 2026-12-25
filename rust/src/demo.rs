@@ -112,17 +112,41 @@ pub fn demo_live(config: &HoriConfig, t: f64) -> HoriState {
     }
 }
 
-pub const DEMO_DRIVER_LOG: &str = "\
-[   31.204] started (1.0.1)
-[   31.318] device: HORI Racing Wheel Overdrive for Xbox Series X (USB 0f0d:0152)
-[   31.320] interface opened, in=0x4a02(ep 82) out=0x4a01(ep 02) same=0 timer=1
-[   31.451] announce received (initSent=0)
-[   31.660] sending GIP startup: power on, LED on, security passed
-[   31.842] emit 20 bytes -> rc=0x0 buf=1
-[   64.905] config saved (gen 1): range=540 deg, sensitivity=100%, deadzone=0.0%, center=0, left=-32768, right=32767, remaps=1";
+/// Demo driver log text.  The version is passed in so `--demo` always shows
+/// the running build version, like the real driver does.
+pub fn demo_driver_log(version: &str) -> String {
+    format!(
+        "[   31.204] started ({version})\n\
+[   31.318] device: HORI Racing Wheel Overdrive for Xbox Series X (USB 0f0d:0152)\n\
+[   31.320] interface opened, in=0x4a02(ep 82) out=0x4a01(ep 02) same=0 timer=1\n\
+[   31.451] announce received (initSent=0)\n\
+[   31.660] sending GIP startup: power on, LED on, security passed\n\
+[   31.842] emit 20 bytes -> rc=0x0 buf=1\n\
+[   64.905] config saved (gen 1): range=540 deg, sensitivity=100%, deadzone=0.0%, center=0, left=-32768, right=32767, remaps=1"
+    )
+}
 
-pub const DEMO_APP_LOG: &str = "\
-[2026-12-23 11:53:17.428] [app] HORIDriver Tool launched
-[2026-12-23 11:53:18.922] [agent] Background agent started
-[2026-12-23 11:53:21.015] [app] Wheel detected: HORI Racing Wheel Overdrive for Xbox Series X, driver 1.0.1, USB 0F0D:0152
-[2026-12-23 11:53:24.380] [app] Saved settings to driver: range=540deg sens=100% deadzone=0.0% center=0 left=-32768 right=32767 remaps=1";
+/// Demo app log text (same format as the real app log).
+pub fn demo_app_log(version: &str) -> String {
+    format!(
+        "[2026-12-23 11:53:17.428] [app] HORIDriver Tool launched\n\
+[2026-12-23 11:53:18.922] [agent] Background agent started\n\
+[2026-12-23 11:53:21.015] [app] Wheel detected: HORI Racing Wheel Overdrive for Xbox Series X, driver {version}, USB 0F0D:0152\n\
+[2026-12-23 11:53:24.380] [app] Saved settings to driver: range=540deg sens=100% deadzone=0.0% center=0 left=-32768 right=32767 remaps=1"
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn demo_logs_use_the_given_version() {
+        let d = demo_driver_log("9.9.9");
+        assert!(d.contains("started (9.9.9)"));
+        assert!(!d.contains("1.0.1"));
+        let a = demo_app_log("9.9.9");
+        assert!(a.contains("driver 9.9.9, USB 0F0D:0152"));
+        assert!(!a.contains("1.0.1"));
+    }
+}
