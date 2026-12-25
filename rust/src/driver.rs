@@ -310,11 +310,21 @@ pub fn install_kext(source: &str) -> Result<(), String> {
         .map(|d| d.subsec_nanos())
         .unwrap_or(0);
     let script_path = store::temp_dir().join(format!("horidriver_install_{}_{}.sh", std::process::id(), nanos));
+    // The kext source can sit in a user-writable place: hash it now and make
+    // the root script check again before it copies anything.
+    let digest = store::tree_digest(std::path::Path::new(source))
+        .ok_or_else(|| "could not read the kext files".to_string())?;
     let script = format!(
         r#"#!/bin/bash
 set -u
 SRC={src}
 DST={dst}
+{DIGEST_FN}
+GOT="$(digest_tree "$SRC")"
+if [ -z "{digest}" ] || [ "$GOT" != "{digest}" ]; then
+    echo "The kext files changed after they were checked. Nothing was installed." >&2
+    exit 15
+fi
 rm -rf "$DST" || exit 10
 cp -R "$SRC" "$DST" || exit 11
 chown -R root:wheel "$DST" || exit 12
@@ -328,7 +338,9 @@ fi
 exit 0
 "#,
         src = shell_quote(source),
-        dst = shell_quote(INSTALLED_KEXT_PATH)
+        dst = shell_quote(INSTALLED_KEXT_PATH),
+        digest = digest,
+        DIGEST_FN = store::tree_digest_function()
     );
     if let Err(e) = store::write_private_script(&script, &script_path) {
         return Err(format!("could not write installer script: {}", e));

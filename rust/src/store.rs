@@ -400,6 +400,42 @@ pub fn temp_dir() -> PathBuf {
     std::env::temp_dir()
 }
 
+/// Shell pipeline that prints a SHA-256 digest over every regular file in a
+/// directory tree: the relative paths in byte order, then each file's hash.
+const TREE_DIGEST_BODY: &str = r#"cd "$1" 2>/dev/null || exit 1; /usr/bin/find . -type f -print0 | LC_ALL=C /usr/bin/sort -z | /usr/bin/xargs -0 /usr/bin/shasum -a 256 | /usr/bin/shasum -a 256 | /usr/bin/awk '{print $1}'"#;
+
+/// Hash a directory tree as the user before the admin prompt.  The same
+/// pipeline runs again as root inside the install script; the install stops
+/// when the digest changed (files were swapped while the prompt was open).
+pub fn tree_digest(dir: &Path) -> Option<String> {
+    let path = dir.to_str()?;
+    let out = std::process::Command::new("/bin/bash")
+        .arg("-c")
+        .arg(TREE_DIGEST_BODY)
+        .arg("bash")
+        .arg(path)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if text.len() == 64 && text.chars().all(|c| c.is_ascii_hexdigit()) {
+        Some(text)
+    } else {
+        None
+    }
+}
+
+/// Shell function for generated install scripts: prints the digest of the
+/// tree given as $1.  Must stay identical to TREE_DIGEST_BODY.
+pub fn tree_digest_function() -> &'static str {
+    r#"digest_tree() {
+    ( cd "$1" 2>/dev/null || exit 1
+      /usr/bin/find . -type f -print0 | LC_ALL=C /usr/bin/sort -z | /usr/bin/xargs -0 /usr/bin/shasum -a 256 | /usr/bin/shasum -a 256 | /usr/bin/awk '{print $1}' )
+}"#
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

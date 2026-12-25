@@ -404,16 +404,52 @@ enum UpdateChecker {
     /// It does NOT restart the Mac: the agent shows the restart message after
     /// this succeeds and restarts only if the user clicks "Restart Now".
     /// Run as root through osascript.
+    /// Shell function for generated install scripts: prints a SHA-256 digest
+    /// over the files in the tree given as $1.  Must match treeDigest.
+    static let treeDigestFunction = """
+    digest_tree() {
+        ( cd "$1" 2>/dev/null || exit 1
+          /usr/bin/find . -type f -print0 | LC_ALL=C /usr/bin/sort -z | /usr/bin/xargs -0 /usr/bin/shasum -a 256 | /usr/bin/shasum -a 256 | /usr/bin/awk '{print $1}' )
+    }
+    """
+
+    /// Hash a directory tree as the user before the admin prompt.  The install
+    /// script runs the same pipeline as root and stops when the digest changed
+    /// (files were swapped while the prompt was open).
+    static func treeDigest(_ path: String) -> String? {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/bash")
+        p.arguments = ["-c", "cd \"$1\" 2>/dev/null || exit 1; /usr/bin/find . -type f -print0 | LC_ALL=C /usr/bin/sort -z | /usr/bin/xargs -0 /usr/bin/shasum -a 256 | /usr/bin/shasum -a 256 | /usr/bin/awk '{print $1}'", "bash", path]
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = FileHandle.nullDevice
+        do { try p.run() } catch { return nil }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        guard p.terminationStatus == 0 else { return nil }
+        let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.count == 64, text.allSatisfy({ $0.isHexDigit }) else { return nil }
+        return text
+    }
+
     static func makeInstallScript() -> String {
         let newApp = stagedAppURL.path
         let dstApp = installedAppPath
+        // Re-checked as root before anything is stopped or copied.
+        let digest = treeDigest(newApp) ?? ""
         return """
         #!/bin/bash
         set -u
         NEWAPP=\(shellQuote(newApp))
         APP=\(shellQuote(dstApp))
         KEXT="$APP/Contents/Resources/HORIGIPWheel.kext"
+        \(treeDigestFunction)
         if [ ! -d "$NEWAPP" ]; then echo "staged app missing"; exit 20; fi
+        GOT="$(digest_tree "$NEWAPP")"
+        if [ -z "\(digest)" ] || [ "$GOT" != "\(digest)" ]; then
+            echo "The staged update changed after it was checked. Nothing was installed." >&2
+            exit 29
+        fi
         # Stop the window app so the bundle can be replaced.  Keep the
         # background agent (--background-agent) alive: it shows the message.
         for pid in $(/usr/bin/pgrep -x HORIDriverTool 2>/dev/null); do
@@ -481,6 +517,11 @@ enum UpdateChecker {
     /// only when the script finished and printed "install-ok".  The prompt is
     /// given up to 5 minutes; after that the worker keeps running.
     static func installStaged() -> Bool {
+        // Hash first: a missing or unreadable staged app fails before any prompt.
+        guard treeDigest(stagedAppURL.path) != nil else {
+            AppLog.log("Could not read the staged update files", source: "agent")
+            return false
+        }
         let scriptPath = NSTemporaryDirectory() + "horidriver_update_\(getpid())_\(UUID().uuidString).sh"
         do {
             try writePrivateScript(makeInstallScript(), to: scriptPath)
