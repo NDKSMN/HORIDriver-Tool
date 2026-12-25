@@ -787,7 +787,8 @@ function shellSig() {
 function applyPush(p, force) {
   if (!p) return;
   if (p.version) S.version = p.version;
-  if (p.config && p.epoch !== S.epoch) { S.epoch = p.epoch; S.config = mergeConfig(p.config); syncAllUi(); }
+  // Only a newer epoch replaces the config; a delayed older push is ignored.
+  if (p.config && p.epoch > S.epoch) { S.epoch = p.epoch; S.config = mergeConfig(p.config); syncAllUi(); }
   if (p.logs !== null && p.logs !== undefined) { S.logs = typeof p.logs === 'string' ? p.logs : ''; S.logEpoch = p.logEpoch; }
   updateAlert(p.alert);
   if (dragging) {
@@ -875,8 +876,9 @@ document.addEventListener('keydown', function (e) {
       if (ok) ok.focus();
       return;
     }
-    // Plain keys (Enter / Space on the OK button) stay in the dialog.
-    if (!e.metaKey && !e.ctrlKey && !e.altKey) return;
+    // While the dialog is open no shortcut or plain key acts on the app
+    // behind it (Enter / Space on the focused OK button still clicks it).
+    return;
   }
   if (!e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
   const k = String(e.key || '').toLowerCase();
