@@ -166,7 +166,7 @@ final class AppModel: NSObject, ObservableObject {
         if demoMode {
             let demoInfo = HORIInfo(flags: 1, vendorId: 0x0F0D, productId: 0x0152,
                                     model: "HORI Racing Wheel Overdrive for Xbox Series X",
-                                    version: "1.0.1", configGeneration: 1, inputPackets: 0, logLength: 0)
+                                    version: UpdateChecker.currentVersion, configGeneration: 1, inputPackets: 0, logLength: 0)
             info = demoInfo
             if didContinue || CommandLine.arguments.contains("--skip-setup") {
                 didContinue = true
@@ -589,22 +589,27 @@ final class AppModel: NSObject, ObservableObject {
         return bits
     }
 
-    private let demoDriverLog = """
-    [   31.204] started (1.0.1)
-    [   31.318] device: HORI Racing Wheel Overdrive for Xbox Series X (USB 0f0d:0152)
-    [   31.320] interface opened, in=0x4a02(ep 82) out=0x4a01(ep 02) same=0 timer=1
-    [   31.451] announce received (initSent=0)
-    [   31.660] sending GIP startup: power on, LED on, security passed
-    [   31.842] emit 20 bytes -> rc=0x0 buf=1
-    [   64.905] config saved (gen 1): range=540 deg, sensitivity=100%, deadzone=0.0%, center=0, left=-32768, right=32767, remaps=1
-    """
+    // Demo log text uses the running build version, like the real logs.
+    private var demoDriverLog: String {
+        """
+        [   31.204] started (\(UpdateChecker.currentVersion))
+        [   31.318] device: HORI Racing Wheel Overdrive for Xbox Series X (USB 0f0d:0152)
+        [   31.320] interface opened, in=0x4a02(ep 82) out=0x4a01(ep 02) same=0 timer=1
+        [   31.451] announce received (initSent=0)
+        [   31.660] sending GIP startup: power on, LED on, security passed
+        [   31.842] emit 20 bytes -> rc=0x0 buf=1
+        [   64.905] config saved (gen 1): range=540 deg, sensitivity=100%, deadzone=0.0%, center=0, left=-32768, right=32767, remaps=1
+        """
+    }
 
-    private let demoAppLog = """
-    [2026-12-23 11:53:17.428] [app] HORIDriver Tool launched
-    [2026-12-23 11:53:18.922] [agent] Background agent started
-    [2026-12-23 11:53:21.015] [app] Wheel detected: HORI Racing Wheel Overdrive for Xbox Series X, driver 1.0.1, USB 0F0D:0152
-    [2026-12-23 11:53:24.380] [app] Saved settings to driver: range=540deg sens=100% deadzone=0.0% center=0 left=-32768 right=32767 remaps=1
-    """
+    private var demoAppLog: String {
+        """
+        [2026-12-23 11:53:17.428] [app] HORIDriver Tool launched
+        [2026-12-23 11:53:18.922] [agent] Background agent started
+        [2026-12-23 11:53:21.015] [app] Wheel detected: HORI Racing Wheel Overdrive for Xbox Series X, driver \(UpdateChecker.currentVersion), USB 0F0D:0152
+        [2026-12-23 11:53:24.380] [app] Saved settings to driver: range=540deg sens=100% deadzone=0.0% center=0 left=-32768 right=32767 remaps=1
+        """
+    }
 
     // MARK: Install / restart
 

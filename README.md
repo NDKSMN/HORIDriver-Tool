@@ -140,6 +140,7 @@ Questions, test results, bug reports and team applications have a home on the **
 | Hardware | **Tested:** HORI Racing Wheel Overdrive for Xbox Series X (`0F0D:0152`) or Xbox One (`0F0D:0151`). **Might work on more wheels, maybe all of them — needs testing** ([help test](#wheel-compatibility-and-testing)). |
 | Permissions | Administrator password for driver install / updates (macOS asks through the normal dialog) |
 | Build tools | Xcode Command Line Tools (`swiftc`, `clang`, `codesign`, `iconutil`) — no full Xcode needed |
+| Rust edition build (optional) | Rust toolchain (`cargo`, `rustc`) — needed only for the Rust edition build step in [Building from source](#building-from-source); the SwiftUI edition needs only the row above |
 | Not included | Force feedback (FFB) is not supported yet |
 
 ---

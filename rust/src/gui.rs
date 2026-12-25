@@ -186,7 +186,7 @@ impl Model {
                 vendor_id: 0x0F0D,
                 product_id: 0x0152,
                 model: "HORI Racing Wheel Overdrive for Xbox Series X".into(),
-                version: "1.0.1".into(),
+                version: store::bundle_version(),
                 config_generation: 1,
                 input_packets: 0,
                 log_length: 0,
@@ -567,11 +567,11 @@ impl Model {
     fn refresh_logs(&mut self) {
         let mut driver_log = String::new();
         if self.demo {
-            driver_log = demo::DEMO_DRIVER_LOG.to_string();
+            driver_log = demo::demo_driver_log(&self.version);
         } else if self.client.is_open() {
             driver_log = self.client.get_log();
         }
-        let app_log = if self.demo { demo::DEMO_APP_LOG.to_string() } else { store::read_log_tail(40000) };
+        let app_log = if self.demo { demo::demo_app_log(&self.version) } else { store::read_log_tail(40000) };
         let d = driver_log.trim_matches('\n').to_string();
         let a = app_log.trim_matches('\n').to_string();
         let text = format!(
@@ -803,12 +803,18 @@ fn build_html() -> String {
     html.replace("/*__STYLES__*/", css).replace("/*__SCRIPT__*/", js)
 }
 
-/// Standard macOS menu bar: app menu (About, Hide, Quit), Edit (copy/paste
-/// for the log text) and Window (Minimize, Zoom, Close).  All items are
-/// native, so Cmd+Q, Cmd+W, Cmd+M, Cmd+H and Cmd+C reach AppKit directly.
+/// Id of the File > Save to Driver menu item (handled in the 50 ms tick).
+#[cfg(target_os = "macos")]
+const SAVE_MENU_ID: &str = "save-driver";
+
+/// Standard macOS menu bar: app menu (About, Hide, Quit), File (Save to
+/// Driver, Cmd+S), Edit (copy/paste for the log text) and Window (Minimize,
+/// Zoom, Close).  All items are native, so Cmd+S, Cmd+Q, Cmd+W, Cmd+M, Cmd+H
+/// and Cmd+C reach AppKit directly.
 #[cfg(target_os = "macos")]
 fn install_menu_bar() {
-    use muda::{AboutMetadata, Menu, PredefinedMenuItem, Submenu};
+    use muda::accelerator::{Accelerator, Code, Modifiers};
+    use muda::{AboutMetadata, Menu, MenuItem, PredefinedMenuItem, Submenu};
     let menu = Menu::new();
 
     let app_menu = Submenu::new("HORIDriver Tool", true);
@@ -855,7 +861,16 @@ fn install_menu_bar() {
     ])
     .expect("window menu items");
 
-    menu.append_items(&[&app_menu, &edit_menu, &window_menu])
+    let file_menu = Submenu::new("File", true);
+    let save_item = MenuItem::with_id(
+        SAVE_MENU_ID,
+        "Save to Driver",
+        true,
+        Some(Accelerator::new(Modifiers::META, Code::KeyS)),
+    );
+    file_menu.append(&save_item).expect("file menu item");
+
+    menu.append_items(&[&app_menu, &file_menu, &edit_menu, &window_menu])
         .expect("menu bar items");
     menu.init_for_nsapp();
     window_menu.set_as_windows_menu_for_nsapp();
@@ -923,8 +938,22 @@ pub fn run_gui() -> wry::Result<()> {
                         install_menu_bar();
                         menu_installed = true;
                     }
+                    // File > Save to Driver (Cmd+S) arrives on the native menu
+                    // channel; run it before this tick's push.
+                    let mut menu_save = false;
+                    #[cfg(target_os = "macos")]
+                    if menu_installed {
+                        while let Ok(ev) = muda::MenuEvent::receiver().try_recv() {
+                            if ev.id() == SAVE_MENU_ID {
+                                menu_save = true;
+                            }
+                        }
+                    }
                     let payload = {
                         let mut m = model.lock().unwrap_or_else(|e| e.into_inner());
+                        if menu_save {
+                            m.save();
+                        }
                         m.tick(&model);
                         m.push_payload()
                     };
