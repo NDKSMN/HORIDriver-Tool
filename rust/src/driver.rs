@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::process::Stdio;
 
 use crate::ffi::*;
-use crate::models::{compare_versions_simple, Control, HoriConfig, HoriInfo, HoriState};
+use crate::models::{compare_versions_simple, HoriConfig, HoriInfo, HoriState};
 use crate::store;
 use crate::store::{apple_script_literal, shell_quote};
 
@@ -350,9 +350,4 @@ exit 0
     } else {
         Err(out)
     }
-}
-
-/// Controls for the driver-free sanity check (`--check-updates` style CLI).
-pub fn destination_label(config: &HoriConfig, source: Control) -> String {
-    config.destination_name(source)
 }

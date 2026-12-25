@@ -9,7 +9,7 @@ use std::process::Stdio;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::driver;
-use crate::models::{compare_versions, compare_versions_simple, is_newer, normalize_version};
+use crate::models::{compare_versions, is_newer, normalize_version};
 use crate::store;
 use crate::store::{apple_script_literal, shell_quote};
 
@@ -668,11 +668,6 @@ fn install(staged: &str, state: &mut UpdateState) -> bool {
     save_state(state);
     store::agent_log(&format!("Update {} was not installed (cancelled or failed); retrying on the next check", staged));
     false
-}
-
-/// Same as compare_versions_simple re-exported for the kext install path.
-pub fn kext_version_ok(version: &str) -> bool {
-    compare_versions_simple(version, &crate::driver::MINIMUM_KEXT_VERSION) >= 0
 }
 
 #[cfg(test)]

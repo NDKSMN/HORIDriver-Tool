@@ -5,7 +5,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use crate::driver::{self, DriverClient};
+use crate::driver::DriverClient;
 use crate::store;
 use crate::update;
 
@@ -128,6 +128,12 @@ pub fn ensure_installed() {
         store::app_log("Background agent not installed: app is running from a translocated copy; move it to /Applications");
         return;
     }
+    // A mounted disk image lives under /Volumes.  Never point the LaunchAgent
+    // at a path that disappears when the user ejects the image.
+    if store::bundle_path().starts_with("/Volumes/") {
+        store::app_log("Background agent not installed: app is running from a mounted disk image; move it to /Applications");
+        return;
+    }
     let exe = std::env::current_exe()
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|_| std::env::args().next().unwrap_or_default());
@@ -180,13 +186,3 @@ pub fn ensure_installed() {
     }
 }
 
-/// True when the agent LaunchAgent plist exists on disk.
-pub fn agent_is_installed() -> bool {
-    agent_plist_url().exists()
-}
-
-/// Version of the kext bundled in the app, if any.
-pub fn bundled_kext_version() -> Option<String> {
-    let res = store::bundle_resources_dir()?;
-    store::plist_string(&res.join(driver::KEXT_NAME).join("Contents/Info.plist"), "CFBundleShortVersionString")
-}

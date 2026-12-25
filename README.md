@@ -9,8 +9,8 @@
 
   [![Platform](https://img.shields.io/badge/platform-macOS%2026%20x86__64-000000?style=flat-square&logo=apple&logoColor=white)](#requirements)
   [![Wheel support](https://img.shields.io/badge/wheel%20support-testing%20needed-E5322D?style=flat-square)](#wheel-compatibility-and-testing)
-  [![App](https://img.shields.io/badge/app-1.0.0-E5322D?style=flat-square)](#installation)
-  [![Driver](https://img.shields.io/badge/driver-1.0.0-1f6feb?style=flat-square)](#how-it-works)
+  [![App](https://img.shields.io/badge/app-1.0.1-E5322D?style=flat-square)](#installation)
+  [![Driver](https://img.shields.io/badge/driver-1.0.1-1f6feb?style=flat-square)](#how-it-works)
   [![License](https://img.shields.io/badge/license-GPL--2.0-2da44e?style=flat-square)](LICENSE)
   [![Release](https://img.shields.io/github/v/release/NDKSMN/HORIGIPWeelMacDriver?style=flat-square&color=2da44e)](https://github.com/NDKSMN/HORIGIPWeelMacDriver/releases/latest)
   [![Discord](https://img.shields.io/badge/Discord-join%20the%20server-5865F2?style=flat-square&logo=discord&logoColor=white)](https://discord.gg/EqMHG4t8X2)
@@ -36,12 +36,13 @@
 
 **HORIDriver Tool** is a macOS driver + control app for the **HORI Racing Wheel Overdrive for Xbox Series X / Xbox One** (`0F0D:0152` and `0F0D:0151`) — the only wheel tested so far. The wheel speaks Xbox GIP over USB, not standard HID, so macOS does not know what to do with it. HORIDriver Tool fixes that. The driver is **not limited to HORI wheels**: it might work on more wheels, and maybe all of them, but this **needs testing** — the project is looking for [testers and a team](#wheel-compatibility-and-testing).
 
-- The **HORIGIPWheel.kext** (v1.0.0) talks GIP to the wheel, turns the lights on, and publishes a virtual **Xbox 360 Wired Controller** (`045E:028E`). macOS, GameController, browsers, Roblox and Forza see a normal gamepad — no busy work.
-- The **HORIDriver Tool.app** (v1.0.0) connects to the driver and lets you **remap controls**, **tune steering sensitivity**, **calibrate drift**, **test every input**, and **read logs** — and save it all back into the driver.
+- The **HORIGIPWheel.kext** (v1.0.1) talks GIP to the wheel, turns the lights on, and publishes a virtual **Xbox 360 Wired Controller** (`045E:028E`). macOS, GameController, browsers, Roblox and Forza see a normal gamepad — no busy work.
+- The **HORIDriver Tool.app** (v1.0.1) connects to the driver and lets you **remap controls**, **tune steering sensitivity**, **calibrate drift**, **test every input**, and **read logs** — and save it all back into the driver.
+- The app comes in **two editions** with the same name, icon, layout and features: the **SwiftUI edition** (`HORIDriverTool-1.0.1.dmg`) and the **Rust edition** (`HORIDriverTool_Rust.dmg`). Pick either one. The updater only installs the zip for the same edition.
 - The app is a **drag-to-Applications DMG**. The kext ships **inside the app**, so the first open installs it straight away — nothing is downloaded during setup.
 - A tiny **background worker** starts at login with no window. It keeps your saved settings applied and checks GitHub every 4 hours for a new app + kext, installs both automatically, and tells you when to restart.
 
-> **Does the app need to download the driver?** No. `HORIGIPWheel.kext` (1.0.0) is bundled inside the app (`Contents/Resources/HORIGIPWheel.kext`). The setup screen detects whether the driver is installed, installs the bundled copy, and asks for a restart when needed. The installed copy lives at `/Library/Extensions/HORIGIPWheel.kext`.
+> **Does the app need to download the driver?** No. `HORIGIPWheel.kext` (1.0.1) is bundled inside the app (`Contents/Resources/HORIGIPWheel.kext`). The setup screen detects whether the driver is installed, installs the bundled copy, and asks for a restart when needed. The installed copy lives at `/Library/Extensions/HORIGIPWheel.kext`.
 
 ---
 
@@ -63,8 +64,8 @@ Questions, test results, bug reports and team applications have a home on the **
 | | Feature | What it does |
 |:-:|---------|--------------|
 | 🎨 | **Normal wheel icon** | Transparent background with only a black steering wheel: a full circle rim, one straight line across left to right and one line going down from the center. No top spoke, no tile, no hub box, no buttons. |
-| 📦 | **DMG installer** | `HORIDriverTool-1.0.0.dmg` opens a window with **HORIDriver Tool.app** and an **Applications** shortcut. Drag, eject, open. |
-| 🔧 | **Bundled kext, auto-install** | First open installs the bundled `HORIGIPWheel.kext` 1.0.0 with one macOS password prompt. No separate driver download. |
+| 📦 | **DMG installer** | `HORIDriverTool-1.0.1.dmg` (SwiftUI) or `HORIDriverTool_Rust.dmg` (Rust) opens a window with **HORIDriver Tool.app** and an **Applications** shortcut. Drag, eject, open. |
+| 🔧 | **Bundled kext, auto-install** | First open installs the bundled `HORIGIPWheel.kext` 1.0.1 with one macOS password prompt. No separate driver download. |
 | 🎮 | **Xbox 360 controller mode** | Publishes the wheel as a standard Xbox 360 pad so games and browsers work out of the box. |
 | 💡 | **Wheel lights on** | Runs the GIP power, LED and authentication handshake. |
 | 🔁 | **Remap every control** | Send any button or pedal as any other button or pedal. Map a pedal to `A`, map `B` to nothing, swap `A` and `B` — your call. |
@@ -147,16 +148,16 @@ Questions, test results, bug reports and team applications have a home on the **
 
 ### Option A — Download the DMG (recommended)
 
-1. Open the **[latest release](https://github.com/NDKSMN/HORIGIPWeelMacDriver/releases/latest)** and download **`HORIDriverTool-1.0.0.dmg`**.
+1. Open the **[latest release](https://github.com/NDKSMN/HORIGIPWeelMacDriver/releases/latest)** and download **`HORIDriverTool-1.0.1.dmg`** (SwiftUI edition) or **`HORIDriverTool_Rust.dmg`** (Rust edition).
 2. Open the DMG. A window shows **HORIDriver Tool.app** next to the **Applications** folder shortcut.
 3. Drag **HORIDriver Tool.app** onto **Applications**, then eject the DMG.
 4. Open **HORIDriver Tool** from Applications with the wheel plugged in.
-5. The app installs the bundled **HORIGIPWheel.kext 1.0.0** automatically. Enter your Mac password when macOS asks.
+5. The app installs the bundled **HORIGIPWheel.kext 1.0.1** automatically. Enter your Mac password when macOS asks.
    - If you cancel the password prompt, the setup card shows **Install Now?** so you can retry.
 6. Click **Restart Mac** when the app asks (or restart later). After the restart the wheel lights up and macOS sees an **Xbox 360 Wired Controller**.
 7. Open HORIDriver Tool, check the detected model, press **Continue**, and tune anything you like. Press **Save** (⌘S) to keep it.
 
-A zip of the app (`HORIDriverTool-1.0.0.zip`) is attached to every release for the auto-updater and for manual installs.
+A zip of the app is attached to every release for the auto-updater and for manual installs: `HORIDriverTool-1.0.1.zip` (SwiftUI) and `HORIDriverTool_Rust.zip` (Rust).
 
 > **First launch note:** macOS may warn that the app was downloaded from the internet. Since this project is ad-hoc signed, use **System Settings → Privacy & Security → Open Anyway** if needed. The driver kext is installed to `/Library/Extensions/HORIGIPWheel.kext` and loaded with `kmutil`.
 
@@ -266,7 +267,7 @@ No "Update now?" question is asked first — the worker downloads and installs b
 
 ```bash
 "/Applications/HORIDriver Tool.app/Contents/MacOS/HORIDriverTool" --check-updates
-# current=1.0.0 latest=1.0.0 newer=false asset=HORIDriverTool-1.0.0.zip kext=1.0.0 kextNewer=false
+# current=1.0.1 latest=1.0.1 newer=false asset=HORIDriverTool-1.0.1.zip kext=1.0.1 kextNewer=false
 ```
 
 ---
@@ -275,17 +276,17 @@ No "Update now?" question is asked first — the worker downloads and installs b
 
 ```mermaid
 flowchart LR
-    W["HORI Racing Wheel Overdrive<br/>USB 0F0D:0152 / 0F0D:0151"] -->|"GIP on interrupt ep 0x02 / 0x82"| K["HORIGIPWheel.kext 1.0.0<br/>IOHIDDevice subclass"]
+    W["HORI Racing Wheel Overdrive<br/>USB 0F0D:0152 / 0F0D:0151"] -->|"GIP on interrupt ep 0x02 / 0x82"| K["HORIGIPWheel.kext 1.0.1<br/>IOHIDDevice subclass"]
     K -->|"GIP startup: power, LED, auth"| W
     K -->|"20-byte Xbox 360 HID report"| H["macOS HID / GameController"]
     H --> G["Games, browsers, Roblox, Forza"]
-    A["HORIDriver Tool.app 1.0.0"] <-->|"IOKit user client (struct methods)"| K
+    A["HORIDriver Tool.app 1.0.1"] <-->|"IOKit user client (struct methods)"| K
     AG["Background worker<br/>no window, starts at login"] -->|"SetConfig every boot / re-plug"| K
     AG -->|"HTTPS every 4 h"| R["GitHub Releases"]
     R -->|"download + install app & kext"| A
 ```
 
-### Driver (`HORIGIPWheel.kext`, v1.0.0)
+### Driver (`HORIGIPWheel.kext`, v1.0.1)
 
 - Matches `IOUSBHostInterface` for vendor `0F0D`, products `0152`/`0151`, interface 0, configuration 1.
 - Speaks **Xbox GIP**: identify → metadata chunks (ACKed) → startup (power, LED, security passed, rumble settings) → input packets (`0x20`) and guide packets (`0x07`).
@@ -315,9 +316,9 @@ flowchart LR
 - **User client** (`HORIUserClient`, type `'HIRI'`): structure methods `GetInfo`, `GetConfig`, `ApplyConfig` (preview), `SetConfig` (save + log), `GetState`, `GetLog` (4 KB chunks), `ClearLog`. Shared blob layouts are in [`HORIProtocol.h`](driver/HORIGIPWheel/HORIProtocol.h).
 - **Logs**: `horilog()` writes to `IOLog` and to a 32 KB in-kernel ring buffer (`[seconds.millis] message`) readable by the app.
 - **Recovery**: a 2 s watchdog resets the USB device after 45 s of silence; normal unplug/re-plug creates a fresh driver instance and reruns the handshake.
-- **Version 1.0.0** is written in `Info.plist`, `kmod_info.c`, `HORIGIPWheel.h`, the bundled kext, the installed kext and the build output.
+- **Version 1.0.1** is written in `Info.plist`, `kmod_info.c`, `HORIGIPWheel.h`, the bundled kext, the installed kext and the build output.
 
-### App (`HORIDriver Tool.app`, v1.0.0)
+### App (`HORIDriver Tool.app`, v1.0.1)
 
 - Native SwiftUI app built with `swiftc` only (no Xcode project).
 - Talks to the driver with `IOServiceOpen` + `IOConnectCallStructMethod`; blobs are encoded/decoded byte-by-byte so C padding cannot break it.
@@ -329,7 +330,7 @@ flowchart LR
 
 | Path | Purpose |
 |------|---------|
-| `/Library/Extensions/HORIGIPWheel.kext` | Installed driver (1.0.0) |
+| `/Library/Extensions/HORIGIPWheel.kext` | Installed driver (1.0.1) |
 | `~/Library/Application Support/HORIDriverTool/config.json` | Saved remap / steering config |
 | `~/Library/Application Support/HORIDriverTool/update_state.json` | Last update check, installed-pending-restart state |
 | `~/Library/Application Support/HORIDriverTool/Update/` | Downloaded update, waiting to install |
@@ -347,16 +348,16 @@ git clone https://github.com/NDKSMN/HORIGIPWeelMacDriver.git
 cd HORIGIPWeelMacDriver
 
 # 1. Build the driver
-bash driver/build.sh          # -> driver/build/HORIGIPWheel.kext (1.0.0)
+bash driver/build.sh          # -> driver/build/HORIGIPWheel.kext (1.0.1)
 
-# 2. Build the app (bundles the kext from step 1)
-bash app/build.sh             # -> app/build/HORIDriver Tool.app (1.0.0)
+# 2. Build the SwiftUI app (bundles the kext from step 1)
+bash app/build.sh             # -> app/build/HORIDriver Tool.app (1.0.1)
 
-# 3. Build the drag-to-Applications DMG (optional)
-bash app/make_dmg.sh          # -> dist/HORIDriverTool-1.0.0.dmg
+# 3. Build the SwiftUI DMG and the updater zip (optional)
+bash app/make_dmg.sh          # -> dist/HORIDriverTool-1.0.1.dmg and dist/HORIDriverTool-1.0.1.zip
 
-# 4. Make the release zip used by the auto-updater (optional)
-cd dist && ditto -c -k --keepParent "../app/build/HORIDriver Tool.app" HORIDriverTool-1.0.0.zip
+# 4. Build the Rust edition + its DMG and zip (optional, needs Rust; x86_64 Mac)
+(cd rust && bash build.sh && bash make_dmg.sh)   # -> rust/build/HORIDriver Tool.app, dist/HORIDriverTool_Rust.dmg, dist/HORIDriverTool_Rust.zip
 ```
 
 Useful commands:
@@ -397,7 +398,7 @@ HORIGIPWeelMacDriver/
 │   │   ├── HORIUserClient.cpp/.h
 │   │   ├── HORIProtocol.h      # Shared app <-> driver structs and selectors
 │   │   ├── Xbox360HIDDescriptor.h
-│   │   ├── Info.plist          # USB matching + version (1.0.0)
+│   │   ├── Info.plist          # USB matching + version (1.0.1)
 │   │   ├── kmod_info.c
 │   │   └── shims/IOKit/hid/IOHIDPrivateKeys.h
 │   ├── build.sh                # clang + ld kext build script
@@ -405,6 +406,13 @@ HORIGIPWeelMacDriver/
 │   ├── daemon/                 # Boot helper LaunchDaemon (recommended)
 │   ├── helper/                 # wheel_config.c (libusb) + README
 │   └── setup_helper.sh         # Installs the boot helper
+├── rust/
+│   ├── src/                    # Rust edition: main, gui (window + state), models, store, driver, update, agent, demo, ffi
+│   ├── web/                    # Rust edition UI: index.html, styles.css, app.js
+│   ├── Cargo.toml
+│   ├── build.sh                # cargo release build + app bundle assembly
+│   └── make_dmg.sh             # Rust DMG + updater zip builder
+├── dist/                       # Built DMG and zip files (not in git)
 ├── docs/                       # Icon, banner and screenshots
 ├── LICENSE                     # GNU General Public License v2.0
 ├── README.md

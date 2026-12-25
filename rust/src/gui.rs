@@ -604,8 +604,11 @@ impl Model {
         if self.demo {
             return;
         }
-        let _ = self.client.clear_log();
-        store::app_log("Driver log cleared");
+        if self.client.clear_log() {
+            store::app_log("Driver log cleared");
+        } else {
+            store::app_log(&format!("Could not clear the driver log: {}", self.client.last_error));
+        }
         self.refresh_logs();
     }
 
