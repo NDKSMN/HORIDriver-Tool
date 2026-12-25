@@ -145,16 +145,10 @@ pub fn ensure_installed() {
         if let Some(parent) = url.parent() {
             let _ = fs::create_dir_all(parent);
         }
-        // Write a sibling temp file and rename it over the plist so a crash
-        // mid-write can never leave a truncated LaunchAgent file behind.
-        let tmp = {
-            let mut os = url.as_os_str().to_os_string();
-            os.push(".tmp");
-            PathBuf::from(os)
-        };
-        let result = fs::write(&tmp, data.as_bytes()).and_then(|_| fs::rename(&tmp, &url));
-        if let Err(e) = result {
-            let _ = fs::remove_file(&tmp);
+        // Write through a unique exclusive temp file and rename it over the
+        // plist so a crash mid-write can never leave a truncated LaunchAgent
+        // file behind and a pre-made link is never followed.
+        if let Err(e) = store::write_atomic(&url, data.as_bytes()) {
             store::app_log(&format!("Could not write agent plist: {}", e));
             return;
         }

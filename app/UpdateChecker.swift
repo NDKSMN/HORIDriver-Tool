@@ -290,15 +290,11 @@ enum UpdateChecker {
         }
 
         // `ditto` keeps symlinks from the zip.  The install script runs as
-        // root, so refuse a staged bundle whose app, kext folder, or plists
-        // are links (the link target would be copied into /Applications).
+        // root, so refuse a staged bundle that has a link anywhere inside it
+        // (the link target would be copied into /Applications or the app
+        // would not launch).
         let stagedApp = stagedAppURL
-        let stagedKext = stagedApp.appendingPathComponent("Contents/Resources/HORIGIPWheel.kext")
-        if !isRealEntry(stagedApp, directory: true)
-            || !isRealEntry(stagedApp.appendingPathComponent("Contents"), directory: true)
-            || !isRealEntry(stagedApp.appendingPathComponent("Contents/Info.plist"), directory: false)
-            || !isRealEntry(stagedKext, directory: true)
-            || !isRealEntry(stagedKext.appendingPathComponent("Contents/Info.plist"), directory: false) {
+        if bundleHasSymlink(stagedApp) {
             return "the downloaded update contains links where the app bundle is expected"
         }
         let plistPath = stagedAppURL.appendingPathComponent("Contents/Info.plist").path
@@ -360,11 +356,16 @@ enum UpdateChecker {
     }
 
     /// True when the path itself (not a symlink) is a directory or a file.
-    private static func isRealEntry(_ url: URL, directory: Bool) -> Bool {
+    /// True when `url` or any entry inside it is a symbolic link.
+    private static func bundleHasSymlink(_ url: URL) -> Bool {
         var st = stat()
-        guard lstat(url.path, &st) == 0 else { return false }
-        let kind = st.st_mode & mode_t(S_IFMT)
-        return directory ? kind == mode_t(S_IFDIR) : kind == mode_t(S_IFREG)
+        if lstat(url.path, &st) == 0, (st.st_mode & mode_t(S_IFMT)) == mode_t(S_IFLNK) { return true }
+        guard let enumerator = FileManager.default.enumerator(at: url, includingPropertiesForKeys: nil) else { return false }
+        for case let item as URL in enumerator {
+            var ist = stat()
+            if lstat(item.path, &ist) == 0, (ist.st_mode & mode_t(S_IFMT)) == mode_t(S_IFLNK) { return true }
+        }
+        return false
     }
 
     /// Write a temporary root shell script with owner-only permissions.

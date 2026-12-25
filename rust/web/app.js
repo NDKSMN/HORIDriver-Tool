@@ -90,6 +90,8 @@ let lastPushedTab = null;
 let pendingTab = null;
 let pendingTabAt = 0;
 let dismissedAlert = null;
+let alertReturnFocus = null;
+let lastWheelAnnounce = null;
 let lastShell = '';
 let lastFlags = '';
 let dragging = false;
@@ -168,7 +170,7 @@ function sidebarHtml() {
   const driverVersion = (info && info.version) || '1.0.1';
   const tabs = TABS.map(t => {
     const sel = S.tab === t.id;
-    return '<button class="tab-btn' + (sel ? ' sel' : '') + '" role="tab" aria-selected="' + (sel ? 'true' : 'false') + '" data-tab="' + t.id + '">' +
+    return '<button class="tab-btn' + (sel ? ' sel' : '') + '" id="tabbtn-' + t.id + '" role="tab" aria-selected="' + (sel ? 'true' : 'false') + '" aria-controls="tabpanel-' + t.id + '" tabindex="' + (sel ? '0' : '-1') + '" data-tab="' + t.id + '">' +
       '<span class="tab-icon">' + icon(t.icon, 14) + '</span>' +
       '<span>' + esc(t.title) + '</span>' +
       (sel ? '<span class="tab-dot"></span>' : '') +
@@ -200,7 +202,7 @@ function topbarActionsHtml() {
   } else if (S.savedFlash) {
     actions += '<span class="saved-note">Saved to driver</span>';
   }
-  actions += '<button class="btn primary save-btn" id="saveBtn">' + icon(S.savedFlash ? 'checkCircle' : 'download', 13) + '<span class="save-label">' + (S.savedFlash ? 'Saved' : 'Save') + '</span></button>';
+  actions += '<button class="btn primary save-btn" id="saveBtn" title="Save remap and sensitivity settings to the driver (⌘S)">' + icon(S.savedFlash ? 'checkCircle' : 'download', 13) + '<span class="save-label">' + (S.savedFlash ? 'Saved' : 'Save') + '</span></button>';
   return actions;
 }
 
@@ -278,7 +280,10 @@ function settingRowHtml(id, title, pillId, sliderId, min, max, step, ticks, capt
 
 function sensitivityTabHtml() {
   const presets = [180, 270, 360, 540, 720, 900, 1080];
-  const presetBtns = presets.map(d => '<button class="preset' + (S.config.rangeDeg === d ? ' sel' : '') + '" data-deg="' + d + '">' + d + '°</button>').join('');
+  const presetBtns = presets.map(d => {
+    const on = S.config.rangeDeg === d;
+    return '<button class="preset' + (on ? ' sel' : '') + '" aria-pressed="' + (on ? 'true' : 'false') + '" data-deg="' + d + '">' + d + '°</button>';
+  }).join('');
   return '<div class="tab-anim"><div class="scroll"><div class="pad">' +
     '<div class="card"><div class="card-title"><span class="ticon">' + icon('wheel', 13) + '</span>Live steering<span class="live-status" id="liveStatus"></span></div>' +
       '<div class="gauge-area">' + gaugeHtml('sGauge', 'sFill', 'sKnob', true) + '</div>' +
@@ -387,7 +392,7 @@ function logsTabHtml() {
       '<button class="btn sec" id="clearLog">' + icon('trash', 13) + '<span>Clear driver log</span></button>' +
     '</div>' +
     '<div class="log-box-wrap">' +
-      '<div class="log-box" id="logBox"><pre id="logText">Loading logs…</pre></div>' +
+      '<div class="log-box" id="logBox" role="log" aria-label="Driver and app log" tabindex="0"><pre id="logText">Loading logs…</pre></div>' +
       '<button class="btn sec jump-btn" id="jumpLatest" hidden>' + icon('downToLine', 13) + '<span>Jump to latest</span></button>' +
     '</div>' +
     '<div class="logs-foot">The same log is saved at ~/Library/Logs/HORIDriverTool.log. The driver part shows why the wheel started, stopped or recovered. Use Copy Logs at the top right to share it.</div>' +
@@ -402,8 +407,9 @@ function mainView() {
     case 'logs': content = logsTabHtml(); break;
     default: content = remapTabHtml(); break;
   }
+  const panelTab = TABS.some(t => t.id === S.tab) ? S.tab : 'remap';
   return '<div class="app">' + sidebarHtml() + '<div class="vsep"></div>' +
-    '<main class="main">' + topbarHtml() + '<div class="content">' + content + '</div></main></div>';
+    '<main class="main">' + topbarHtml() + '<div class="content" id="tabpanel-' + panelTab + '" role="tabpanel" aria-labelledby="tabbtn-' + panelTab + '">' + content + '</div></main></div>';
 }
 
 function setupCardHtml(o) {
@@ -511,7 +517,11 @@ function syncConfigUi(force) {
   setSlider('slRange', 'pillRange', cfg.rangeDeg, v => v + '°', force);
   setSlider('slSens', 'pillSens', cfg.sensitivity, v => v + '%', force);
   setSlider('slDz', 'pillDz', cfg.deadzonePct10 / 10, v => Number(v).toFixed(1) + '%', force);
-  document.querySelectorAll('.preset[data-deg]').forEach(b => b.classList.toggle('sel', Number(b.dataset.deg) === Number(cfg.rangeDeg)));
+  document.querySelectorAll('.preset[data-deg]').forEach(b => {
+    const on = Number(b.dataset.deg) === Number(cfg.rangeDeg);
+    b.classList.toggle('sel', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
 }
 
 function syncRemapUi() {
@@ -572,6 +582,12 @@ function updateLive() {
     const connected = !!l.active;
     setClass('sbDot', 'dot ' + (connected ? 'on' : 'off'));
     setText('sbHead', connected ? 'Wheel connected' : 'Wheel offline');
+    if (lastWheelAnnounce !== connected) {
+      lastWheelAnnounce = connected;
+      announce(connected ? 'Wheel connected' : 'Wheel offline');
+    }
+  } else {
+    lastWheelAnnounce = null;
   }
 
   if (ready && S.tab === 'sensitivity') {
@@ -701,6 +717,12 @@ function updateLive() {
 function setText2(el, text) { if (el.textContent !== text) el.textContent = text; }
 function setClass(id, cls) { const el = document.getElementById(id); if (el && el.className !== cls) el.className = cls; }
 function setDisabled(id, off) { const el = document.getElementById(id); if (el) el.disabled = !!off; }
+function announce(text) { const el = document.getElementById('srStatus'); if (el && el.textContent !== text) el.textContent = text; }
+function logLineCount(logs) {
+  if (!logs) return 0;
+  const s = String(logs).replace(/\n$/, '');
+  return s.length ? s.split('\n').length : 0;
+}
 
 function scrollLogBottom() {
   const box = document.getElementById('logBox');
@@ -717,7 +739,7 @@ function updateLogs() {
   const text = logs.length ? logs : 'Loading logs…';
   if (pre.textContent !== text) {
     pre.textContent = text;
-    setText('logLines', (logs ? logs.split('\n').length : 0) + ' lines');
+    setText('logLines', logLineCount(logs) + ' lines');
     if (followTail) scrollLogBottom();
   }
 }
@@ -740,12 +762,26 @@ function updateAlert(msg) {
     const wasHidden = a.hidden;
     a.hidden = false;
     if (wasHidden) {
+      // Remember where focus was so closing the dialog returns it there.
+      const active = document.activeElement;
+      alertReturnFocus = (active && active !== document.body && document.contains(active) && !a.contains(active)) ? active : null;
       const ok = document.getElementById('alertOk');
       if (ok) ok.focus();
     }
-  } else {
+  } else if (!a.hidden) {
     a.hidden = true;
+    restoreAlertFocus();
   }
+}
+
+// Give focus back to the control that had it before the alert, or to the
+// selected tab when that control is gone.
+function restoreAlertFocus() {
+  const el = alertReturnFocus;
+  alertReturnFocus = null;
+  if (el && el.isConnected && !el.disabled && el.offsetParent !== null) { el.focus({ preventScroll: true }); return; }
+  const tab = document.querySelector('.tab-btn.sel');
+  if (tab) tab.focus({ preventScroll: true });
 }
 
 // Close the alert at once; a push that was already in flight with the same
@@ -755,7 +791,9 @@ function dismissAlert() {
   dismissedAlert = S.alert;
   S.alert = null;
   const a = document.getElementById('alert');
+  const wasOpen = a && !a.hidden;
   if (a) a.hidden = true;
+  if (wasOpen) restoreAlertFocus();
   send({ cmd: 'dismissAlert' });
 }
 
@@ -770,7 +808,7 @@ function render() {
     const logs = typeof S.logs === 'string' ? S.logs : '';
     const pre = document.getElementById('logText');
     if (pre) pre.textContent = logs.length ? logs : 'Loading logs…';
-    setText('logLines', (logs ? logs.split('\n').length : 0) + ' lines');
+    setText('logLines', logLineCount(logs) + ' lines');
     if (followTail) requestAnimationFrame(scrollLogBottom);
   }
   syncAllUi();
@@ -814,7 +852,11 @@ function applyPush(p, force) {
       if (p.tab === 'logs' && prevTab !== 'logs') followTail = true;
     }
   }
-  const flags = JSON.stringify([!!p.hasUnsaved, !!p.savedFlash, !!p.copyFlash]);
+  const nextSaved = !!p.savedFlash;
+  const nextCopy = !!p.copyFlash;
+  if (nextSaved && !S.savedFlash) announce('Saved to driver');
+  if (nextCopy && !S.copyFlash) announce('Logs copied');
+  const flags = JSON.stringify([!!p.hasUnsaved, nextSaved, nextCopy]);
   const nextSetup = p.setup || { kind: 'checking' };
   const nextInfo = p.info || null;
   const shell = JSON.stringify([S.tab, nextSetup, nextInfo, S.version]);
@@ -836,7 +878,13 @@ function applyPush(p, force) {
     S.savedFlash = !!p.savedFlash;
     S.copyFlash = !!p.copyFlash;
     const ta = document.getElementById('topbarActions');
-    if (ta) ta.innerHTML = topbarActionsHtml();
+    if (ta) {
+      // Keep keyboard focus on the button that was rebuilt (Save / Copy Logs).
+      const active = document.activeElement;
+      const keepId = (active && ta.contains(active)) ? active.id : '';
+      ta.innerHTML = topbarActionsHtml();
+      if (keepId) { const el = document.getElementById(keepId); if (el) el.focus({ preventScroll: true }); }
+    }
   }
   S.live = p.live || S.live;
   updateLive();
@@ -865,6 +913,34 @@ document.addEventListener('pointerdown', function (e) {
 });
 window.addEventListener('pointerup', onDragEnd);
 window.addEventListener('pointercancel', onDragEnd);
+
+// Arrow keys move between tabs (roving tabindex: only the selected tab is a Tab stop).
+document.addEventListener('keydown', function (e) {
+  const tb = e.target && e.target.closest ? e.target.closest('.tab-btn') : null;
+  if (!tb || S.alert || e.metaKey || e.ctrlKey || e.altKey) return;
+  const cur = TABS.findIndex(x => x.id === tb.dataset.tab);
+  if (cur < 0) return;
+  let next = -1;
+  if (e.key === 'ArrowRight' || e.key === 'ArrowDown') next = (cur + 1) % TABS.length;
+  else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') next = (cur - 1 + TABS.length) % TABS.length;
+  else if (e.key === 'Home') next = 0;
+  else if (e.key === 'End') next = TABS.length - 1;
+  if (next < 0) return;
+  e.preventDefault();
+  const want = TABS[next].id;
+  if (S.tab !== want) {
+    S.tab = want;
+    pendingTab = want;
+    pendingTabAt = Date.now();
+    if (want === 'logs') followTail = true;
+    render();
+    lastShell = shellSig();
+    lastFlags = JSON.stringify([S.hasUnsaved, S.savedFlash, S.copyFlash]);
+    send({ cmd: 'tab', tab: want });
+  }
+  const nb = document.querySelector('.tab-btn[data-tab="' + want + '"]');
+  if (nb) nb.focus({ preventScroll: true });
+});
 
 document.addEventListener('keydown', function (e) {
   if (S.alert) {
@@ -910,6 +986,9 @@ document.addEventListener('click', function (e) {
       lastFlags = JSON.stringify([S.hasUnsaved, S.savedFlash, S.copyFlash]);
     }
     send({ cmd: 'tab', tab: tab });
+    // render() rebuilds the sidebar; keep focus on the selected tab.
+    const nb = document.querySelector('.tab-btn[data-tab="' + tab + '"]');
+    if (nb && document.activeElement !== nb) nb.focus({ preventScroll: true });
     return;
   }
   const preset = t.closest('[data-deg]');
@@ -917,7 +996,9 @@ document.addEventListener('click', function (e) {
     const deg = Number(preset.dataset.deg);
     applyConfigLocal({ rangeDeg: deg });
     send({ cmd: 'config', patch: { rangeDeg: deg } });
-    syncConfigUi(); updateLive();
+    // Force the slider to follow the preset even when it still has focus
+    // (WKWebView keeps focus on the range input after a click on a button).
+    syncConfigUi(true); updateLive();
     return;
   }
   const btn = t.closest('button');
