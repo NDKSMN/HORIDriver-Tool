@@ -539,7 +539,18 @@ enum UpdateChecker {
         KEXT="$APP/Contents/Resources/HORIGIPWheel.kext"
         \(treeDigestFunction)
         if [ ! -d "$NEWAPP" ]; then echo "staged app missing"; exit 20; fi
-        GOT="$(digest_tree "$NEWAPP")"
+        # Copy the staged bundle into a root-owned private folder first.  The
+        # staging folder is user-writable and hashing it directly leaves a
+        # window between the check and the copy below.
+        TMP="$(/usr/bin/mktemp -d /private/tmp/horidriver-update.XXXXXX)" || exit 19
+        trap '/bin/rm -rf "$TMP"' EXIT
+        SNAP="$TMP/app"
+        /usr/bin/ditto "$NEWAPP" "$SNAP" || exit 19
+        if [ -n "$(/usr/bin/find "$SNAP" ! -type f ! -type d -print -quit 2>/dev/null)" ]; then
+            echo "The staged update contains links or special files. Nothing was installed." >&2
+            exit 30
+        fi
+        GOT="$(digest_tree "$SNAP")"
         if [ -z "\(digest)" ] || [ "$GOT" != "\(digest)" ]; then
             echo "The staged update changed after it was checked. Nothing was installed." >&2
             exit 29
@@ -555,7 +566,7 @@ enum UpdateChecker {
         done
         /bin/sleep 1
         /bin/rm -rf "$APP" || exit 21
-        /usr/bin/ditto "$NEWAPP" "$APP" || exit 22
+        /usr/bin/ditto "$SNAP" "$APP" || exit 22
         /usr/sbin/chown -R root:wheel "$APP" || exit 23
         /bin/chmod -R 755 "$APP" || exit 24
         if [ -d "$KEXT" ]; then

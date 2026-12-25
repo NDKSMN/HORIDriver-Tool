@@ -298,20 +298,24 @@ pub fn config_file_stamp() -> Option<String> {
 
 // MARK: - Plists and shell text helpers
 
-/// Read one `<string>` value from an XML property list.
+/// Read one top-level string value from a property list.  Uses `/usr/bin/plutil`
+/// so the file is parsed as a real plist: XML comments, duplicate or nested
+/// keys can never be mistaken for the real value.
 pub fn plist_string(path: &Path, key: &str) -> Option<String> {
-    let text = fs::read_to_string(path).ok()?;
-    plist_string_from_text(&text, key)
-}
-
-pub fn plist_string_from_text(text: &str, key: &str) -> Option<String> {
-    let k = format!("<key>{}</key>", key);
-    let rest = &text[text.find(&k)? + k.len()..];
-    // Only the value directly after the key counts.  Searching further would
-    // read the next key's string when the value is an <integer> or <true/>.
-    let inner = rest.trim_start().strip_prefix("<string>")?;
-    let end = inner.find("</string>")?;
-    Some(inner[..end].trim().to_string())
+    let out = std::process::Command::new("/usr/bin/plutil")
+        .arg("-convert")
+        .arg("json")
+        .arg("-o")
+        .arg("-")
+        .arg(path)
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let value: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+    value.get(key)?.as_str().map(|s| s.to_string())
 }
 
 /// The version written in the app bundle's Info.plist (Bundle.main equivalent).
@@ -502,17 +506,43 @@ mod tests {
     }
 
     #[test]
-    fn plist_string_requires_the_immediate_string_value() {
-        let ok = "<dict>\n\t<key>CFBundleShortVersionString</key>\n\t<string>1.0.1</string>\n</dict>";
-        assert_eq!(plist_string_from_text(ok, "CFBundleShortVersionString").as_deref(), Some("1.0.1"));
-        let integer_then_string = "<key>CFBundleShortVersionString</key><integer>7</integer><key>CFBundleName</key><string>HORIGIPWheel</string>";
-        assert_eq!(plist_string_from_text(integer_then_string, "CFBundleShortVersionString"), None);
-        assert_eq!(plist_string_from_text(integer_then_string, "CFBundleName").as_deref(), Some("HORIGIPWheel"));
-        assert_eq!(plist_string_from_text("<key>X</key><true/><key>Y</key><string>z</string>", "X"), None);
-        assert_eq!(plist_string_from_text("<key>A</key><string> 1.2 </string>", "A").as_deref(), Some("1.2"));
-        assert_eq!(plist_string_from_text("<key>Missing</key>", "Other"), None);
-        // A prefix key must not match the longer key name.
-        assert_eq!(plist_string_from_text("<key>CFBundleVersion</key><string>9</string>", "CFBundleShortVersionString"), None);
+    fn plist_string_parses_real_plists_only() {
+        let p = scratch("plist-ok.plist");
+        fs::write(
+            &p,
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+    <key>CFBundleShortVersionString</key><string>1.0.1</string>
+    <key>HORIEdition</key><string>rust</string>
+    <key>Count</key><integer>7</integer>
+    <key>Nested</key><dict><key>CFBundleShortVersionString</key><string>9.9.9</string></dict>
+</dict></plist>"#,
+        )
+        .unwrap();
+        assert_eq!(plist_string(&p, "CFBundleShortVersionString").as_deref(), Some("1.0.1"));
+        assert_eq!(plist_string(&p, "HORIEdition").as_deref(), Some("rust"));
+        assert_eq!(plist_string(&p, "Count"), None);
+        assert_eq!(plist_string(&p, "Nested"), None);
+        assert_eq!(plist_string(&p, "Missing"), None);
+        // XML-comment decoys must never be read as values (APP-UP-1).
+        let trick = scratch("plist-trick.plist");
+        fs::write(
+            &trick,
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+    <!-- <key>CFBundleShortVersionString</key><string>1.0.2</string> -->
+    <!-- <key>HORIEdition</key><string>rust</string> -->
+    <key>CFBundleShortVersionString</key><string>1.0.0</string>
+    <key>HORIEdition</key><string>swiftui</string>
+</dict></plist>"#,
+        )
+        .unwrap();
+        assert_eq!(plist_string(&trick, "CFBundleShortVersionString").as_deref(), Some("1.0.0"));
+        assert_eq!(plist_string(&trick, "HORIEdition").as_deref(), Some("swiftui"));
+        let bad = scratch("plist-bad.plist");
+        fs::write(&bad, "not a plist").unwrap();
+        assert_eq!(plist_string(&bad, "CFBundleShortVersionString"), None);
+        assert_eq!(plist_string(&scratch("plist-missing.plist"), "CFBundleShortVersionString"), None);
     }
 
     #[test]

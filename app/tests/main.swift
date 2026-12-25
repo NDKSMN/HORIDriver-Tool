@@ -492,13 +492,15 @@ test("install script embeds the stored digest, checks it first and is valid shel
     expect(script.contains(digest), "script embeds the recorded digest")
     expect(script.contains("exit 29"), "script aborts with 29 on mismatch")
     expect(script.contains(UpdateChecker.treeDigestFunction), "digest function embedded")
-    let checkRange = script.range(of: "digest_tree \"$NEWAPP\"")
+    let snapshotRange = script.range(of: "/usr/bin/ditto \"$NEWAPP\" \"$SNAP\"")
+    let checkRange = script.range(of: "digest_tree \"$SNAP\"")
     let stopRange = script.range(of: "pgrep -x HORIDriverTool")
-    let copyRange = script.range(of: "/usr/bin/ditto \"$NEWAPP\" \"$APP\"")
-    expect(checkRange != nil && stopRange != nil && copyRange != nil, "script has check, stop and copy steps")
-    if let c = checkRange, let s = stopRange, let d = copyRange {
-        expect(c.lowerBound < s.lowerBound && c.lowerBound < d.lowerBound, "digest check runs before stop and copy")
+    let copyRange = script.range(of: "/usr/bin/ditto \"$SNAP\" \"$APP\"")
+    expect(snapshotRange != nil && checkRange != nil && stopRange != nil && copyRange != nil, "script has snapshot, check, stop and copy steps")
+    if let n = snapshotRange, let c = checkRange, let s = stopRange, let d = copyRange {
+        expect(n.lowerBound < c.lowerBound && c.lowerBound < s.lowerBound && c.lowerBound < d.lowerBound, "digest check runs on the root snapshot before stop and copy")
     }
+    expect(script.contains("exit 30") && script.contains("mktemp -d") && script.contains("! -type f ! -type d"), "script snapshots the bundle and rejects links")
     expect(script.contains("install-ok") && script.contains("KEXT=\"$APP/Contents/Resources/HORIGIPWheel.kext\""), "script installs app + kext and reports install-ok")
     expect(script.contains("NEWAPP='" + UpdateChecker.stagedAppURL.path + "'"), "staged path is shell-quoted")
     let scriptURL = URL(fileURLWithPath: scratchRoot).appendingPathComponent("install-script.sh")

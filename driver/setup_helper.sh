@@ -56,14 +56,29 @@ fi
 /usr/bin/install -o root -g wheel -m 755 "$HERE/helper/wheel_config" "$CONFIG" || exit 1
 /usr/bin/install -o root -g wheel -m 644 "$HERE/daemon/com.local.horigipwheel.plist" "$PLIST" || exit 1
 
+# A bundled dependency must be a single plain file name next to wheel_config:
+# no slashes and no ".." (so @loader_path/../../Users/... is never accepted).
+is_bundled_dep() {
+    case "$1" in
+        @loader_path/*) ;;
+        *) return 1 ;;
+    esac
+    rest="${1#@loader_path/}"
+    case "$rest" in
+        ""|*/*|*..*) return 1 ;;
+    esac
+    return 0
+}
+
 # wheel_config may link a non-system library such as Homebrew libusb.  A root
 # daemon must never load a library from a user-writable folder: copy each
 # non-system dependency into the root-owned folder and point wheel_config at
 # the copy with @loader_path.
 while IFS= read -r dep; do
     case "$dep" in
-        /usr/lib/*|/System/Library/*|@loader_path/*) continue ;;
+        /usr/lib/*|/System/Library/*) continue ;;
     esac
+    if is_bundled_dep "$dep"; then continue; fi
     if [ ! -f "$dep" ]; then
         echo "missing library for wheel_config: $dep" >&2
         exit 1
@@ -79,8 +94,9 @@ while IFS= read -r dep; do
     }
     # The copied library itself may only depend on system libraries.
     while IFS= read -r sub; do
+        if is_bundled_dep "$sub"; then continue; fi
         case "$sub" in
-            /usr/lib/*|/System/Library/*|@loader_path/*) ;;
+            /usr/lib/*|/System/Library/*) ;;
             *) echo "library $lib depends on non-system library $sub; not starting the helper" >&2; exit 1 ;;
         esac
     done < <(otool_deps "$lib")
@@ -117,8 +133,12 @@ while IFS= read -r dep; do
     case "$dep" in
         /usr/lib/*|/System/Library/*) ;;
         @loader_path/*)
+            if ! is_bundled_dep "$dep"; then
+                echo "unsafe bundled library path for wheel_config: $dep; not starting the helper" >&2
+                exit 1
+            fi
             bundled="$DIR/${dep#@loader_path/}"
-            if [ ! -f "$bundled" ]; then
+            if [ ! -f "$bundled" ] || [ -L "$bundled" ]; then
                 echo "missing bundled library for wheel_config: $dep; not starting the helper" >&2
                 exit 1
             fi
