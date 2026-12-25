@@ -275,7 +275,7 @@ No "Update now?" question is asked first — the worker downloads and installs b
 
 (The asset name is the zip for your edition: `HORIDriverTool_Rust.zip` for the Rust edition and `HORIDriverTool-<version>.zip` for the SwiftUI edition. It prints `asset=none` when the latest release has no zip for your edition or the release feed cannot be read.)
 
-Updates are downloaded over HTTPS only. Releases are not signed; the download trusts GitHub's TLS connection. The updater never sends your data or credentials.
+Updates are downloaded over HTTPS only. Releases are not signed; the download trusts GitHub's TLS connection (or the test feed URL set with `HORIDRIVER_UPDATE_FEED`). The updater never sends your data or credentials.
 
 ---
 
@@ -329,9 +329,9 @@ flowchart LR
 
 - Native SwiftUI app built with `swiftc` only (no Xcode project). The Rust edition (`rust/`) shows the same UI written in HTML, CSS and JavaScript inside a WKWebView window.
 - Talks to the driver with `IOServiceOpen` + `IOConnectCallStructMethod`; blobs are encoded/decoded byte-by-byte so C padding cannot break it.
-- Hidden `--demo` flag runs the UI with simulated input for screenshots and UI tests; `--skip-setup` skips the setup screens (with or without `--demo`); `--tab remap|sensitivity|test|logs` opens on a tab; `--check-updates` and `--stage-update` test the update feed. Two test hooks move the state and the update feed: `HORIDRIVER_SUPPORT_DIR` puts config, logs, update state and staging in that folder, and `HORIDRIVER_UPDATE_FEED` sets the release feed URL (HTTPS or `file://`). Both work in the release build.
+- Hidden `--demo` flag runs the UI with simulated input for screenshots and UI tests; `--skip-setup` skips the setup screens (with or without `--demo`); `--tab remap|sensitivity|test|logs` opens on a tab; `--check-updates` and `--stage-update` test the update feed; `--apply-config` applies the saved settings once and exits; `--background-agent` runs the silent login worker; `--help` and `--version` print usage or the version. Two test hooks move the state and the update feed: `HORIDRIVER_SUPPORT_DIR` puts config, logs, update state and staging in that folder, and `HORIDRIVER_UPDATE_FEED` sets the release feed URL (HTTPS or `file://`). Both work in the release build.
 - Config, info and state blobs are validated in both directions: invalid remaps, ranges, sensitivity, deadzone and calibration values are clamped or reset to safe defaults.
-- Heavy work (kext inspection with `kmutil`, installs, downloads, log writes) runs off the main thread; log writes are atomic appends so the app and worker never overwrite each other.
+- Heavy work (kext inspection with `kmutil`, installs, downloads) runs off the main thread. Log writes are atomic appends, so the app and the worker never overwrite each other.
 
 ### Files the app uses
 

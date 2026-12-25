@@ -53,12 +53,14 @@ fn main() {
             update::current_version(),
             release.as_ref().map(|r| r.version.clone()).unwrap_or_else(|| "none".into()),
             newer,
-            release.as_ref().and_then(|r| r.asset_name.clone()).map(|s| store::single_line(&s)).unwrap_or_else(|| "none".into()),
+            release.as_ref().and_then(|r| r.asset_name.clone()).map(|s| store::log_safe(&s)).unwrap_or_else(|| "none".into()),
             kext.unwrap_or_else(|| "none".into()),
             kext_newer
         );
         exit(if release.is_some() { 0 } else { 1 });
     } else if args.iter().any(|a| a == "--stage-update") {
+        // Tighten an old log file and write clean log lines while staging.
+        store::setup_log();
         let release = match update::fetch_latest_release() {
             Some(r) => r,
             None => {

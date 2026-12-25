@@ -177,7 +177,7 @@ pub fn single_line(text: &str) -> String {
 /// Keep a log message on one line and replace the user's home path with `~`,
 /// so shared logs do not expose the user name and feed/device text cannot
 /// forge extra log lines.
-fn log_safe(message: &str) -> String {
+pub fn log_safe(message: &str) -> String {
     let home = home_dir().to_string_lossy().into_owned();
     let text = if home.len() > 1 && message.contains(&home) {
         message.replace(&home, "~")
