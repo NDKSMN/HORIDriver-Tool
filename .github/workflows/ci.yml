@@ -1,0 +1,37 @@
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Swift + Rust checks
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check YAML files
+        run: |
+          ruby -ryaml -e 'ARGV.each { |f| YAML.load_file(f) }' \
+            .github/dependabot.yml \
+            .github/ISSUE_TEMPLATE/config.yml \
+            .github/ISSUE_TEMPLATE/bug_report.yml \
+            .github/workflows/ci.yml
+      - name: Check docs, links and shared version parity
+        run: python3 .github/scripts/check_repo.py
+      - name: SwiftUI logic self-tests
+        run: bash app/tests/run_tests.sh
+      - name: Rust tests
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          cd rust
+          cargo test --locked
