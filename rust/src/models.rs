@@ -59,50 +59,6 @@ impl Control {
         self as usize
     }
 
-    pub fn title(self) -> &'static str {
-        match self {
-            Control::A => "A",
-            Control::B => "B",
-            Control::X => "X",
-            Control::Y => "Y",
-            Control::LB => "LB (left bumper)",
-            Control::RB => "RB (right bumper)",
-            Control::Start => "Menu (Start)",
-            Control::Back => "View (Back)",
-            Control::LS => "Left stick click",
-            Control::RS => "Right stick click",
-            Control::DUp => "D-pad Up",
-            Control::DDown => "D-pad Down",
-            Control::DLeft => "D-pad Left",
-            Control::DRight => "D-pad Right",
-            Control::Guide => "Guide (Xbox button)",
-            Control::Brake => "Brake pedal (LT)",
-            Control::Gas => "Gas pedal (RT)",
-        }
-    }
-
-    pub fn short_title(self) -> &'static str {
-        match self {
-            Control::A => "A",
-            Control::B => "B",
-            Control::X => "X",
-            Control::Y => "Y",
-            Control::LB => "LB",
-            Control::RB => "RB",
-            Control::Start => "MENU",
-            Control::Back => "VIEW",
-            Control::LS => "LS",
-            Control::RS => "RS",
-            Control::DUp => "UP",
-            Control::DDown => "DOWN",
-            Control::DLeft => "LEFT",
-            Control::DRight => "RIGHT",
-            Control::Guide => "GUIDE",
-            Control::Brake => "BRAKE",
-            Control::Gas => "GAS",
-        }
-    }
-
     pub fn is_pedal(self) -> bool {
         matches!(self, Control::Brake | Control::Gas)
     }
@@ -360,29 +316,6 @@ impl HoriConfig {
         self.deadzone_pct10 as f64 / 10.0
     }
 
-    pub fn half_range_degrees(&self) -> i32 {
-        self.range_deg as i32 / 2
-    }
-
-    pub fn destination(&self, source: Control) -> usize {
-        let i = source.index();
-        if i < self.remap.len() {
-            self.remap[i] as usize
-        } else {
-            i
-        }
-    }
-
-    pub fn destination_name(&self, source: Control) -> String {
-        let d = self.destination(source);
-        if d == HORI_CONTROL_NONE as usize {
-            return "Nothing (disabled)".to_string();
-        }
-        Control::from_index(d)
-            .map(|c| c.title().to_string())
-            .unwrap_or_else(|| "Nothing (disabled)".to_string())
-    }
-
     pub fn encode(&self) -> [u8; HoriConfig::CONFIG_SIZE] {
         let mut d = [0u8; HoriConfig::CONFIG_SIZE];
         d[0..4].copy_from_slice(&(HoriConfig::CONFIG_SIZE as u32).to_le_bytes());
@@ -569,52 +502,6 @@ impl HoriState {
         })
     }
 
-    /// Raw physical state of a control (before remapping).
-    pub fn raw_pressed(&self, c: Control) -> bool {
-        match c {
-            Control::Guide => self.guide_pressed,
-            Control::Brake => self.raw_brake >= 512,
-            Control::Gas => self.raw_gas >= 512,
-            _ => c.gip_bit() != 0 && (self.gip_buttons & c.gip_bit()) != 0,
-        }
-    }
-
-    pub fn raw_level(&self, c: Control) -> f64 {
-        match c {
-            Control::Brake => (self.raw_brake as f64 / 1023.0).clamp(0.0, 1.0),
-            Control::Gas => (self.raw_gas as f64 / 1023.0).clamp(0.0, 1.0),
-            _ => {
-                if self.raw_pressed(c) {
-                    1.0
-                } else {
-                    0.0
-                }
-            }
-        }
-    }
-
-    /// Final state sent to macOS (after remapping).
-    pub fn output_pressed(&self, c: Control) -> bool {
-        match c {
-            Control::Brake => self.hid_lt >= 8,
-            Control::Gas => self.hid_rt >= 8,
-            _ => c.xbox_bit() != 0 && (self.hid_buttons & c.xbox_bit()) != 0,
-        }
-    }
-
-    pub fn output_level(&self, c: Control) -> f64 {
-        match c {
-            Control::Brake => (self.hid_lt as f64 / 255.0).clamp(0.0, 1.0),
-            Control::Gas => (self.hid_rt as f64 / 255.0).clamp(0.0, 1.0),
-            _ => {
-                if self.output_pressed(c) {
-                    1.0
-                } else {
-                    0.0
-                }
-            }
-        }
-    }
 }
 
 // MARK: - Versions

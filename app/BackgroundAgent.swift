@@ -95,6 +95,12 @@ enum BackgroundAgentInstaller {
             AppLog.log("Background agent not installed: app is running from a translocated copy; move it to /Applications")
             return
         }
+        // A mounted disk image lives under /Volumes.  Never point the
+        // LaunchAgent at a path that disappears when the user ejects it.
+        if Bundle.main.bundlePath.hasPrefix("/Volumes/") {
+            AppLog.log("Background agent not installed: app is running from a mounted disk image; move it to /Applications")
+            return
+        }
         let exe = Bundle.main.executablePath ?? CommandLine.arguments[0]
         let plist: [String: Any] = [
             "Label": label,
