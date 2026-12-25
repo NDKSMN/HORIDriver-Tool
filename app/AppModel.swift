@@ -1,5 +1,6 @@
 import Foundation
 import AppKit
+import Observation
 
 enum Tab: String, CaseIterable, Identifiable {
     case remap, sensitivity, test, logs
@@ -41,10 +42,108 @@ enum SetupState: Equatable {
     case ready
 }
 
-/// Live driver state lives in its own observable store, so a new wheel sample
-/// only redraws the small views that show live data instead of the whole window.
-final class LiveStore: ObservableObject {
-    @Published var state: HORIState = .zero
+/// Live driver state. Each field is tracked separately (Observation), so a
+/// steering change only redraws the views that show steering: button chips
+/// stay still until a button changes, and the sidebar/static cards never
+/// redraw at the 12 Hz wheel poll rate.
+@Observable final class LiveStore {
+    var active = false
+    var inputAgeMs: UInt32 = 0xFFFFFFFF
+    var hasRecentInput = false
+    var hasEverHadInput = false
+    var inputPackets: UInt32 = 0
+    var gipButtons: UInt16 = 0
+    var rawSteer: Int16 = 0
+    var rawLY: Int16 = 0
+    var rawRX: Int16 = 0
+    var rawRY: Int16 = 0
+    var rawBrake: UInt16 = 0
+    var rawGas: UInt16 = 0
+    var guidePressed = false
+    var hidButtons: UInt16 = 0
+    var hidLT: UInt8 = 0
+    var hidRT: UInt8 = 0
+    var outLX: Int16 = 0
+    var outLY: Int16 = 0
+    var outRX: Int16 = 0
+    var outRY: Int16 = 0
+    var configGeneration: UInt32 = 0
+    var remapActive = false
+
+    var state: HORIState {
+        get {
+            HORIState(active: active, inputAgeMs: inputAgeMs, inputPackets: inputPackets,
+                      gipButtons: gipButtons, rawSteer: rawSteer, rawLY: rawLY, rawRX: rawRX,
+                      rawRY: rawRY, rawBrake: rawBrake, rawGas: rawGas, guidePressed: guidePressed,
+                      hidButtons: hidButtons, hidLT: hidLT, hidRT: hidRT, outLX: outLX,
+                      outLY: outLY, outRX: outRX, outRY: outRY, configGeneration: configGeneration,
+                      remapActive: remapActive)
+        }
+        set { apply(newValue) }
+    }
+
+    /// Copy only the fields that changed: assigning an equal value would still
+    /// notify Observation and redraw every view that reads that field.
+    func apply(_ s: HORIState) {
+        if active != s.active { active = s.active }
+        if inputAgeMs != s.inputAgeMs { inputAgeMs = s.inputAgeMs }
+        if hasRecentInput != s.hasRecentInput { hasRecentInput = s.hasRecentInput }
+        if hasEverHadInput != s.hasEverHadInput { hasEverHadInput = s.hasEverHadInput }
+        if inputPackets != s.inputPackets { inputPackets = s.inputPackets }
+        if gipButtons != s.gipButtons { gipButtons = s.gipButtons }
+        if rawSteer != s.rawSteer { rawSteer = s.rawSteer }
+        if rawLY != s.rawLY { rawLY = s.rawLY }
+        if rawRX != s.rawRX { rawRX = s.rawRX }
+        if rawRY != s.rawRY { rawRY = s.rawRY }
+        if rawBrake != s.rawBrake { rawBrake = s.rawBrake }
+        if rawGas != s.rawGas { rawGas = s.rawGas }
+        if guidePressed != s.guidePressed { guidePressed = s.guidePressed }
+        if hidButtons != s.hidButtons { hidButtons = s.hidButtons }
+        if hidLT != s.hidLT { hidLT = s.hidLT }
+        if hidRT != s.hidRT { hidRT = s.hidRT }
+        if outLX != s.outLX { outLX = s.outLX }
+        if outLY != s.outLY { outLY = s.outLY }
+        if outRX != s.outRX { outRX = s.outRX }
+        if outRY != s.outRY { outRY = s.outRY }
+        if configGeneration != s.configGeneration { configGeneration = s.configGeneration }
+        if remapActive != s.remapActive { remapActive = s.remapActive }
+    }
+
+    /// Raw physical state of a control. Reading a helper that touches only
+    /// `gipButtons` does not subscribe the view to steering or pedal changes.
+    func rawPressed(_ c: Control) -> Bool {
+        switch c {
+        case .guide: return guidePressed
+        case .brake: return rawBrake >= 512
+        case .gas: return rawGas >= 512
+        default: return c.gipBit != 0 && (gipButtons & c.gipBit) != 0
+        }
+    }
+
+    func rawLevel(_ c: Control) -> Double {
+        switch c {
+        case .brake: return min(1, max(0, Double(rawBrake) / 1023.0))
+        case .gas: return min(1, max(0, Double(rawGas) / 1023.0))
+        default: return rawPressed(c) ? 1 : 0
+        }
+    }
+
+    /// Final state sent to macOS (after remapping).
+    func outputPressed(_ c: Control) -> Bool {
+        switch c {
+        case .brake: return hidLT >= 8
+        case .gas: return hidRT >= 8
+        default: return c.xboxBit != 0 && (hidButtons & c.xboxBit) != 0
+        }
+    }
+
+    func outputLevel(_ c: Control) -> Double {
+        switch c {
+        case .brake: return min(1, max(0, Double(hidLT) / 255.0))
+        case .gas: return min(1, max(0, Double(hidRT) / 255.0))
+        default: return outputPressed(c) ? 1 : 0
+        }
+    }
 }
 
 final class AppModel: NSObject, ObservableObject {
@@ -60,16 +159,19 @@ final class AppModel: NSObject, ObservableObject {
     @Published var savedConfig: HORIConfig = .default
     let liveStore = LiveStore()
     /// Live driver state. Kept in `liveStore` so views that do not show live
-    /// data are not redrawn on every wheel sample (20 times a second).
+    /// data are not redrawn on every wheel sample (12 times a second).
     var live: HORIState {
         get { liveStore.state }
-        set { if liveStore.state != newValue { liveStore.state = newValue } }
+        set { liveStore.apply(newValue) }
     }
     @Published var logText: String = ""
     @Published var savedFlash = false
     @Published var copyFlash = false
     @Published var alertMessage: String?
     @Published var busyInstalling = false
+    /// Updated only when the connection state changes, so the sidebar does not
+    /// redraw at the 12 Hz wheel poll rate.
+    @Published private(set) var wheelConnected = false
 
     private(set) var info: HORIInfo?
     let client = DriverClient()
@@ -127,7 +229,9 @@ final class AppModel: NSObject, ObservableObject {
             observeTermination()
             refreshSetup()
         }
-        let t = Timer(timeInterval: 0.05, target: self, selector: #selector(tick), userInfo: nil, repeats: true)
+        // 12 Hz: every live SwiftUI update redraws the window backing store.
+        // 12 Hz keeps CPU near the Rust edition and still updates under 100 ms.
+        let t = Timer(timeInterval: 1.0 / 12.0, target: self, selector: #selector(tick), userInfo: nil, repeats: true)
         RunLoop.main.add(t, forMode: .common)
         timer = t
     }
@@ -159,12 +263,12 @@ final class AppModel: NSObject, ObservableObject {
             if selectedTab == .logs {
                 // The Logs tab shows no live values: poll the driver at 2 Hz so
                 // a disconnect is still noticed, and refresh the log text.
-                if tickCount % 10 == 0 { pollState() }
-                if tickCount % 30 == 0 { refreshLogs() }
+                if tickCount % 6 == 0 { pollState() }
+                if tickCount % 18 == 0 { refreshLogs() }
             } else {
                 pollState()
             }
-        } else if tickCount % 10 == 0 {
+        } else if tickCount % 6 == 0 {
             // Re-check every 0.5 s while waiting for the wheel or driver.
             // The kext inspection itself runs off the main thread.
             switch setupState {
@@ -227,7 +331,8 @@ final class AppModel: NSObject, ObservableObject {
         if isReady && didContinue {
             AppLog.log("Driver connection lost: \(client.lastError)")
             live = .zero
-            // Leave the ready state right away so the 50 ms poll stops; the
+            noteConnectionChange()
+            // Leave the ready state right away so the 12 Hz poll stops; the
             // inspection below moves to the right setup screen.
             setupState = .checking
         }
@@ -365,6 +470,7 @@ final class AppModel: NSObject, ObservableObject {
     /// Announce connection changes with the same text as the web UI.
     private func noteConnectionChange() {
         let now = isReady && live.active
+        if wheelConnected != now { wheelConnected = now }
         defer { lastConnected = now }
         guard let previous = lastConnected, previous != now else { return }
         announce(now ? "Wheel connected" : "Wheel offline")
@@ -395,7 +501,7 @@ final class AppModel: NSObject, ObservableObject {
         }
         // Publish only when something the UI shows changed. `inputAgeMs`
         // counts up on every poll; only the recent-input threshold matters,
-        // so an idle wheel does not redraw the window 20 times a second.
+        // so an idle wheel does not redraw the window 12 times a second.
         if !sameVisibleState(state, live) { live = state }
         noteConnectionChange()
     }

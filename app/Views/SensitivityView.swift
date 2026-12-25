@@ -62,7 +62,6 @@ struct SensitivityView: View {
                                                 )
                                         }
                                         .buttonStyle(.plain)
-                                        .animation(.easeOut(duration: 0.15), value: Int(model.config.rangeDeg) == deg)
                                     }
                                     Spacer(minLength: 0)
                                 }
@@ -131,13 +130,13 @@ struct SensitivityView: View {
     }
 
     /// Live steering card in its own view, so only it redraws at the wheel poll
-    /// rate (20 Hz) and the settings below stay still.
+    /// rate (12 Hz) and the settings below stay still.
     private struct LiveSteeringCard: View {
         @EnvironmentObject var model: AppModel
-        @EnvironmentObject var liveStore: LiveStore
+        @Environment(LiveStore.self) private var liveStore
 
         private var outputNorm: Double {
-            let raw = Double(liveStore.state.outLX) / 32767.0
+            let raw = Double(liveStore.outLX) / 32767.0
             return max(-1, min(1, raw))
         }
 
@@ -151,8 +150,8 @@ struct SensitivityView: View {
                     HStack {
                         CardTitle(text: "Live steering", icon: "steeringwheel")
                         Spacer()
-                        if !liveStore.state.hasRecentInput {
-                            Text(liveStore.state.hasEverHadInput ? "No recent input" : "Waiting for wheel data…")
+                        if !liveStore.hasRecentInput {
+                            Text(liveStore.hasEverHadInput ? "No recent input" : "Waiting for wheel data…")
                                 .font(.system(size: 11, weight: .medium))
                                 .foregroundStyle(Color.horiAmberInk)
                         } else {
@@ -170,7 +169,7 @@ struct SensitivityView: View {
                         Divider().frame(height: 34).opacity(0.5)
                         readout(title: "Output", value: String(format: "%+.0f%%", outputNorm * 100))
                         Divider().frame(height: 34).opacity(0.5)
-                        readout(title: "Raw wheel input", value: "\(liveStore.state.rawSteer)")
+                        readout(title: "Raw wheel input", value: "\(liveStore.rawSteer)")
                         Divider().frame(height: 34).opacity(0.5)
                         readout(title: "Lock to lock", value: "\(model.config.rangeDeg)°")
                     }

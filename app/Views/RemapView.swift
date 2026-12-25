@@ -116,7 +116,6 @@ struct RemapRow: View {
                 Image(systemName: "arrow.right")
                     .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(Color.horiAccentInk)
-                    .transition(.opacity.combined(with: .scale))
             }
 
             Picker("", selection: Binding(
@@ -137,19 +136,18 @@ struct RemapRow: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 7)
-        .animation(.easeOut(duration: 0.15), value: isChanged)
     }
 
 }
 
-/// Only the small live badge redraws at the wheel poll rate (20 Hz).
+/// Only the small live badge redraws at the wheel poll rate (12 Hz).
 private struct RemapBadge: View {
-    @EnvironmentObject var liveStore: LiveStore
+    @Environment(LiveStore.self) private var liveStore
     let control: Control
 
     var body: some View {
-        let active = liveStore.state.rawPressed(control)
-        let level = liveStore.state.rawLevel(control)
+        let active = liveStore.rawPressed(control)
+        let level = liveStore.rawLevel(control)
         ZStack {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(active ? Color.horiAccentFill : Color.primary.opacity(0.07))
@@ -170,24 +168,23 @@ private struct RemapBadge: View {
 
 /// Live state caption for one control; redraws with `RemapBadge` only.
 private struct RemapLiveCaption: View {
-    @EnvironmentObject var liveStore: LiveStore
+    @Environment(LiveStore.self) private var liveStore
     let control: Control
 
     var body: some View {
-        let state = liveStore.state
-        let active = state.rawPressed(control)
-        Text(caption(state, active))
+        let active = liveStore.rawPressed(control)
+        Text(caption(active))
             .font(.system(size: 10.5, weight: .medium, design: .rounded))
             .monospacedDigit()
             .foregroundStyle(active ? Color.horiAccentInk : .secondary)
     }
 
-    private func caption(_ state: HORIState, _ active: Bool) -> String {
+    private func caption(_ active: Bool) -> String {
         if control.isPedal {
-            guard state.hasEverHadInput else { return "No data yet" }
-            return "Input \(Int((state.rawLevel(control) * 100).rounded()))%"
+            guard liveStore.hasEverHadInput else { return "No data yet" }
+            return "Input \(Int((liveStore.rawLevel(control) * 100).rounded()))%"
         }
-        guard state.hasEverHadInput else { return "No data yet" }
+        guard liveStore.hasEverHadInput else { return "No data yet" }
         return active ? "Pressed now" : "Released"
     }
 }
