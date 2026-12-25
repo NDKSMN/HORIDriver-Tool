@@ -163,7 +163,7 @@ A zip of the app is attached to every release for the auto-updater and for manua
 
 ### Option B — Build from source
 
-See [Building from source](#building-from-source). The built app is at `app/build/HORIDriver Tool.app`; `bash app/make_dmg.sh` makes the DMG in `dist/`.
+See [Building from source](#building-from-source). The built app is at `app/build/HORIDriver Tool.app`; `bash app/make_dmg.sh` makes the DMG and the updater zip in `dist/`.
 
 ### Manual kext install (optional)
 
@@ -253,8 +253,9 @@ The **background worker** (`HORIDriverTool --background-agent`, started by the L
 1. Every **4 hours** it asks the [latest GitHub release](https://github.com/NDKSMN/HORIGIPWeelMacDriver/releases/latest) for its version.
 2. It compares that version with the **app version** (`CFBundleShortVersionString`) and with the **installed kext version** (`/Library/Extensions/HORIGIPWheel.kext`). Numeric compare: `1.10.0 > 1.9.0`.
 3. If either one is newer, the worker **downloads the release zip in the background** to `~/Library/Application Support/HORIDriverTool/Update/`, unpacks it and verifies that:
-   - it contains `HORIDriver Tool.app` with a version equal to the release tag, and
-   - the bundled `HORIGIPWheel.kext` has the same version as the release.
+   - it contains `HORIDriver Tool.app` with a version equal to the release tag,
+   - the bundled `HORIGIPWheel.kext` has the same version as the release, and
+   - the zip is built for the same edition (`HORIEdition` in its `Info.plist`); a zip for the other edition is rejected.
 4. The worker then **installs the new app to `/Applications` and the new kext to `/Library/Extensions`** through one macOS administrator password prompt.
 5. On success it shows this message:
    > **New updates are installed successfully! Please restart for changes to take effect.**
@@ -269,6 +270,8 @@ No "Update now?" question is asked first — the worker downloads and installs b
 "/Applications/HORIDriver Tool.app/Contents/MacOS/HORIDriverTool" --check-updates
 # current=<version> latest=<version> newer=false asset=HORIDriverTool-<version>.zip kext=<version> kextNewer=false
 ```
+
+(The Rust edition prints `asset=HORIDriverTool_Rust.zip` when a newer Rust release exists.)
 
 ---
 
