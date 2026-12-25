@@ -501,7 +501,7 @@ test("install script embeds the stored digest, checks it first and is valid shel
         expect(n.lowerBound < c.lowerBound && c.lowerBound < s.lowerBound && c.lowerBound < d.lowerBound, "digest check runs on the root snapshot before stop and copy")
     }
     expect(script.contains("exit 30") && script.contains("mktemp -d") && script.contains("! -type f ! -type d"), "script snapshots the bundle and rejects links")
-    expect(script.contains("install-ok") && script.contains("KEXT=\"$APP/Contents/Resources/HORIGIPWheel.kext\""), "script installs app + kext and reports install-ok")
+    expect(script.contains("install-ok") && script.contains("KEXT=\"$SNAP/Contents/Resources/HORIGIPWheel.kext\""), "script installs app + kext from the snapshot and reports install-ok")
     expect(script.contains("NEWAPP='" + UpdateChecker.stagedAppURL.path + "'"), "staged path is shell-quoted")
     let scriptURL = URL(fileURLWithPath: scratchRoot).appendingPathComponent("install-script.sh")
     writeFile(scriptURL, script)

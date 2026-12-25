@@ -303,8 +303,9 @@ pub fn config_file_stamp() -> Option<String> {
 /// keys can never be mistaken for the real value.
 pub fn plist_string(path: &Path, key: &str) -> Option<String> {
     let out = std::process::Command::new("/usr/bin/plutil")
-        .arg("-convert")
-        .arg("json")
+        .arg("-extract")
+        .arg(key)
+        .arg("xml1")
         .arg("-o")
         .arg("-")
         .arg(path)
@@ -314,8 +315,24 @@ pub fn plist_string(path: &Path, key: &str) -> Option<String> {
     if !out.status.success() {
         return None;
     }
-    let value: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
-    value.get(key)?.as_str().map(|s| s.to_string())
+    // plutil prints a canonical one-value plist.  Only a top-level <string>
+    // counts, so integers, dicts, arrays, dates and data are rejected.
+    let text = String::from_utf8(out.stdout).ok()?;
+    let open = "<plist version=\"1.0\">";
+    let start = text.find(open)? + open.len();
+    let end = text.rfind("</plist>")?;
+    let inner = text.get(start..end)?.trim();
+    let body = inner.strip_prefix("<string>")?.strip_suffix("</string>")?;
+    if body.contains('<') || body.contains('>') {
+        return None;
+    }
+    Some(
+        body.replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&apos;", "'")
+            .replace("&amp;", "&"),
+    )
 }
 
 /// The version written in the app bundle's Info.plist (Bundle.main equivalent).
@@ -515,6 +532,8 @@ mod tests {
     <key>CFBundleShortVersionString</key><string>1.0.1</string>
     <key>HORIEdition</key><string>rust</string>
     <key>Count</key><integer>7</integer>
+    <key>When</key><date>2026-12-24T22:00:00Z</date>
+    <key>Blob</key><data>AA==</data>
     <key>Nested</key><dict><key>CFBundleShortVersionString</key><string>9.9.9</string></dict>
 </dict></plist>"#,
         )
