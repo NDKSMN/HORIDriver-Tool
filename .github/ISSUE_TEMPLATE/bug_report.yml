@@ -1,0 +1,72 @@
+name: Bug report
+description: Report a problem with the app, driver, boot helper or updater.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Do not report security problems here.** Use [private vulnerability reporting](https://github.com/NDKSMN/HORIGIPWeelMacDriver/security/advisories/new) as described in [SECURITY.md](https://github.com/NDKSMN/HORIGIPWeelMacDriver/blob/main/SECURITY.md).
+  - type: dropdown
+    id: edition
+    attributes:
+      label: Edition
+      options:
+        - SwiftUI edition (HORIDriverTool-<version>)
+        - Rust edition (HORIDriverTool_Rust)
+        - Driver / kext only
+        - Boot helper / setup script
+        - Not sure
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: App and driver version
+      description: Shown in the sidebar footer and Info.plist.
+      placeholder: "1.0.1"
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version and Mac model
+      placeholder: "macOS 26.6.2, Intel x86_64"
+    validations:
+      required: true
+  - type: input
+    id: wheel
+    attributes:
+      label: Wheel model and USB ID
+      placeholder: "HORI Racing Wheel Overdrive, 0F0D:0152"
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: "1. Open ...\n2. Click ...\n3. See ..."
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Paste the Copy Logs output if you can. Remove personal paths, user names and secrets.
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: This is not a security vulnerability (security reports go through SECURITY.md).
+          required: true
+        - label: I searched existing issues and this problem is not reported yet.
+          required: true
