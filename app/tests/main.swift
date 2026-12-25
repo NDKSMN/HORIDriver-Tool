@@ -331,6 +331,7 @@ test("version normalize and numeric compare") {
     expect(UpdateChecker.normalize("1.2.3") == "1.2.3", "plain version")
     expect(UpdateChecker.normalize("1.2\n.3") == "1.2.3", "normalize drops control characters")
     expect(UpdateChecker.normalize("v1.2.3\r\n") == "1.2.3", "normalize drops trailing CR/LF")
+    expect(UpdateChecker.normalize("1.2\u{2028}.3\u{2029}") == "1.2.3", "normalize drops Unicode line separators")
     let ordered = ["0.9.9", "1.0.0", "1.0.1", "1.2", "1.9.0", "1.10.0", "2.0"]
     for i in 0..<(ordered.count - 1) {
         expect(UpdateChecker.compareVersions(ordered[i], ordered[i + 1]) < 0, "\(ordered[i]) < \(ordered[i + 1])")
@@ -712,12 +713,15 @@ test("app log writes to the support dir and reads bounded tails") {
     let tail = AppLog.readTail(maxBytes: 100_000)
     expect(tail.contains("swift test line one") && tail.contains("swift test line two"), "log lines are written")
     expect(tail.contains("[test]") && tail.contains("[agent]"), "source tag is written")
+    let logAttrs = try? FileManager.default.attributesOfItem(atPath: AppLog.fileURL.path)
+    let logPerms = (logAttrs?[.posixPermissions] as? NSNumber)?.intValue ?? 0
+    expect(logPerms == 0o600, "app log is readable by the user only (0600)")
     expect(AppLog.readTail(maxBytes: 12).count == 12, "small tail is bounded")
     expect(AppLog.readTail(maxBytes: 0) == "", "zero tail is empty")
     expect(AppLog.readTail(maxBytes: -5) == "", "negative tail is empty")
 
     let home = FileManager.default.homeDirectoryForCurrentUser.path
-    AppLog.log("first line\nsecond line " + home + "/secret", source: "test")
+    AppLog.log("first line\nsecond line\u{2028}third " + home + "/secret", source: "test")
     let safeTail = AppLog.readTail(maxBytes: 100_000)
     expect(!safeTail.contains("first line\nsecond line"), "newlines in log text are flattened")
     expect(!safeTail.contains(home + "/secret"), "home path is removed from log text")

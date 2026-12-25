@@ -32,6 +32,9 @@ enum AppLog {
             let tail = readTail(maxBytes: 400_000)
             try? tail.write(to: fileURL, atomically: true, encoding: .utf8)
         }
+        // The log can sit in the shared ~/Library/Logs folder: keep it readable
+        // by the user only.
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
     }
 
     /// Keep a log message on one line and replace the user's home path with
@@ -42,7 +45,10 @@ enum AppLog {
         let text = (home.count > 1 && message.contains(home))
             ? message.replacingOccurrences(of: home, with: "~")
             : message
-        return text.components(separatedBy: .controlCharacters).joined(separator: " ")
+        let flattened = text.components(separatedBy: .controlCharacters).joined(separator: " ")
+        return flattened
+            .replacingOccurrences(of: "\u{2028}", with: " ")
+            .replacingOccurrences(of: "\u{2029}", with: " ")
     }
 
     static func log(_ message: String, source: String = "app") {
@@ -56,7 +62,7 @@ enum AppLog {
             // O_APPEND makes every write atomic at end-of-file, so the app and
             // the background agent (separate processes) cannot overwrite each
             // other's lines.
-            let fd = open(fileURL.path, O_WRONLY | O_CREAT | O_APPEND, 0o644)
+            let fd = open(fileURL.path, O_WRONLY | O_CREAT | O_APPEND, 0o600)
             guard fd >= 0 else { return }
             defer { close(fd) }
             _ = data.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }

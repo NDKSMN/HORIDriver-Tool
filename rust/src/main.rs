@@ -53,7 +53,7 @@ fn main() {
             update::current_version(),
             release.as_ref().map(|r| r.version.clone()).unwrap_or_else(|| "none".into()),
             newer,
-            release.as_ref().and_then(|r| r.asset_name.clone()).unwrap_or_else(|| "none".into()),
+            release.as_ref().and_then(|r| r.asset_name.clone()).map(|s| store::single_line(&s)).unwrap_or_else(|| "none".into()),
             kext.unwrap_or_else(|| "none".into()),
             kext_newer
         );
@@ -104,6 +104,7 @@ fn print_usage() {
          --check-updates   Print the latest release info and exit\n  \
          --stage-update    Download and stage the latest release and exit\n  \
          --apply-config    Apply the saved settings once and exit\n  \
+         --background-agent  Run the silent background worker (started at login)\n  \
          --help            Show this help\n  \
          --version         Show the version",
         update::current_version()

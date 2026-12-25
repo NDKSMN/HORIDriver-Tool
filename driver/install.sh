@@ -1,11 +1,14 @@
 #!/bin/bash
 # Install (or reload) HORIGIPWheel.kext. Run as root (e.g. via approved elevation).
 set -u
+# Never take commands from user-writable /usr/local/bin as root.
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+export PATH
 if [ "$(/usr/bin/id -u)" -ne 0 ]; then
     echo "run as root (for example: sudo bash driver/install.sh)" >&2
     exit 1
 fi
-SRC="$(cd "$(dirname "$0")" && pwd)/build/HORIGIPWheel.kext"
+SRC="$(cd "$(/usr/bin/dirname "$0")" && pwd)/build/HORIGIPWheel.kext"
 DST=/Library/Extensions/HORIGIPWheel.kext
 
 if [ ! -d "$SRC" ]; then echo "missing $SRC - build first"; exit 1; fi

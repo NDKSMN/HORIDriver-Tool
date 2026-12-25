@@ -509,7 +509,10 @@ impl HoriState {
 pub fn normalize_version(version: &str) -> String {
     // Control characters are dropped so a feed tag can never forge log lines
     // or terminal output.
-    let cleaned: String = version.chars().filter(|c| !c.is_control()).collect();
+    let cleaned: String = version
+        .chars()
+        .filter(|c| !c.is_control() && *c != '\u{2028}' && *c != '\u{2029}')
+        .collect();
     let mut v = cleaned.trim().to_string();
     if v.starts_with('v') || v.starts_with('V') {
         v = v[1..].to_string();

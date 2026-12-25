@@ -179,7 +179,7 @@ Run those as root, then restart.
 
 ### Boot helper (recommended)
 
-The app installs only the kext. If the wheel is not detected after a restart or a re-plug, install the boot helper (`sudo bash driver/setup_helper.sh`). It keeps the wheel in USB configuration 1 (macOS needs that to publish the interface the driver matches) and reloads the driver if it is not loaded. It installs its files to `/Library/Application Support/HORIGIPWheel/` (owned by root). Build the helper binary first (`driver/helper/wheel_config`, needs `libusb`; see [`driver/helper/README.md`](driver/helper/README.md)): `setup_helper.sh` stops with an error if the binary is missing.
+The app installs only the kext. If the wheel is not detected after a restart or a re-plug, install the boot helper (`sudo bash driver/setup_helper.sh`). It keeps the wheel in USB configuration 1 (macOS needs that to publish the interface the driver matches) and reloads the driver if it is not loaded. It installs its files to `/Library/Application Support/HORIGIPWheel/` (owned by root). Build the helper binary first (`driver/helper/wheel_config`, needs `libusb`; see [`driver/helper/README.md`](driver/helper/README.md)): `setup_helper.sh` stops with an error if the binary is missing. The script installs a LaunchDaemon (`/Library/LaunchDaemons/com.local.horigipwheel.plist`), and copies any non-system library that `wheel_config` links (for example Homebrew `libusb`) into the same root-owned folder, so the helper never loads a user-writable library as root. If you installed an older copy of the helper (from `/usr/local/libexec`), build `wheel_config` and run `sudo bash driver/setup_helper.sh` again: it stops the old service, removes the old files and installs the fixed copy.
 
 ---
 
@@ -275,6 +275,8 @@ No "Update now?" question is asked first — the worker downloads and installs b
 
 (The asset name is the zip for your edition: `HORIDriverTool_Rust.zip` for the Rust edition and `HORIDriverTool-<version>.zip` for the SwiftUI edition. It prints `asset=none` when the latest release has no zip for your edition or the release feed cannot be read.)
 
+Updates are downloaded over HTTPS only. Releases are not signed; the download trusts GitHub's TLS connection. The updater never sends your data or credentials.
+
 ---
 
 ## How it works
@@ -327,7 +329,7 @@ flowchart LR
 
 - Native SwiftUI app built with `swiftc` only (no Xcode project). The Rust edition (`rust/`) shows the same UI written in HTML, CSS and JavaScript inside a WKWebView window.
 - Talks to the driver with `IOServiceOpen` + `IOConnectCallStructMethod`; blobs are encoded/decoded byte-by-byte so C padding cannot break it.
-- Hidden `--demo` flag runs the UI with simulated input for screenshots and UI tests; `--skip-setup` skips the setup screens (with or without `--demo`); `--tab remap|sensitivity|test|logs` opens on a tab; `--check-updates` and `--stage-update` test the update feed.
+- Hidden `--demo` flag runs the UI with simulated input for screenshots and UI tests; `--skip-setup` skips the setup screens (with or without `--demo`); `--tab remap|sensitivity|test|logs` opens on a tab; `--check-updates` and `--stage-update` test the update feed. Two test hooks move the state and the update feed: `HORIDRIVER_SUPPORT_DIR` puts config, logs, update state and staging in that folder, and `HORIDRIVER_UPDATE_FEED` sets the release feed URL (HTTPS or `file://`). Both work in the release build.
 - Config, info and state blobs are validated in both directions: invalid remaps, ranges, sensitivity, deadzone and calibration values are clamped or reset to safe defaults.
 - Heavy work (kext inspection with `kmutil`, installs, downloads, log writes) runs off the main thread; log writes are atomic appends so the app and worker never overwrite each other.
 
@@ -341,6 +343,8 @@ flowchart LR
 | `~/Library/Application Support/HORIDriverTool/Update/` | Downloaded update, waiting to install |
 | `~/Library/Logs/HORIDriverTool.log` | App + worker log |
 | `~/Library/LaunchAgents/com.local.horidrivertool.agent.plist` | Runs the background worker at login |
+| `/Library/Application Support/HORIGIPWheel/` | Optional boot helper and any non-system libraries it needs |
+| `/Library/LaunchDaemons/com.local.horigipwheel.plist` | Runs the boot helper at boot (optional) |
 
 ---
 
@@ -399,6 +403,7 @@ HORIGIPWeelMacDriver/
 │   ├── make_icons.sh           # PNG + ICNS generator
 │   ├── make_dmg.sh             # Drag-to-Applications DMG builder
 │   ├── build.sh                # swiftc build script
+│   ├── tests/                  # Logic self-tests (bash app/tests/run_tests.sh)
 │   └── Resources/              # Info.plist, AppIcon.icns, icon PNG
 ├── driver/
 │   ├── HORIGIPWheel/
@@ -447,7 +452,7 @@ HORIGIPWeelMacDriver/
 <details>
 <summary><b>Is it safe to remove the driver?</b></summary>
 
-Yes. First stop the background worker with `launchctl bootout gui/$(id -u)/com.local.horidrivertool.agent 2>/dev/null || true`. Then delete `/Library/Extensions/HORIGIPWheel.kext`, delete `~/Library/Application Support/HORIDriverTool/`, and remove `~/Library/LaunchAgents/com.local.horidrivertool.agent.plist`. If you installed the optional boot helper, also unload and remove `/Library/LaunchDaemons/com.local.horigipwheel.plist` and delete `/Library/Application Support/HORIGIPWheel/` (older installs had files in `/usr/local/libexec`). Then restart your Mac. Uninstalling the app does not delete the kext by itself.
+Yes. First stop the background worker with `launchctl bootout gui/$(id -u)/com.local.horidrivertool.agent 2>/dev/null || true`. Then delete `/Library/Extensions/HORIGIPWheel.kext`, delete `~/Library/Application Support/HORIDriverTool/`, and remove `~/Library/LaunchAgents/com.local.horidrivertool.agent.plist`. If you installed the optional boot helper, run `sudo launchctl bootout system/com.local.horigipwheel 2>/dev/null || true`, then delete `/Library/LaunchDaemons/com.local.horigipwheel.plist`, `/Library/Application Support/HORIGIPWheel/` and any old `/usr/local/libexec/horigipwheel-helper.sh` and `/usr/local/libexec/wheel_config` files. Then restart your Mac. Uninstalling the app does not delete the kext by itself.
 </details>
 
 <details>
