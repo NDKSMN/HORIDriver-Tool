@@ -394,7 +394,9 @@ kmutil showloaded | grep HORIGIPWheel
 ```text
 HORIGIPWeelMacDriver/
 ├── .github/
-│   ├── ISSUE_TEMPLATE/config.yml    # Private security report + Discord links
+│   ├── ISSUE_TEMPLATE/
+│   │   ├── bug_report.yml           # Bug report form (no security reports)
+│   │   └── config.yml               # Private security report + Discord links
 │   ├── PULL_REQUEST_TEMPLATE.md     # PR checks for both editions and docs
 │   └── dependabot.yml               # Weekly Cargo dependency PRs (Rust edition)
 ├── app/
