@@ -4,8 +4,26 @@ import AppKit
 extension Color {
     static let horiAccent = Color(red: 0.93, green: 0.22, blue: 0.17)
     static let horiAccentSoft = Color(red: 0.93, green: 0.22, blue: 0.17).opacity(0.14)
+    // Text-safe accent and white-label fill (WCAG AA in light and dark).
+    static let horiAccentInk = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(red: 1.0, green: 0.42, blue: 0.37, alpha: 1)       // #ff6b5e
+            : NSColor(red: 0.776, green: 0.165, blue: 0.122, alpha: 1)   // #c62a1f
+    })
+    static let horiAccentFill = Color(red: 0.776, green: 0.165, blue: 0.122)
     static let horiGreen = Color(red: 0.22, green: 0.78, blue: 0.42)
+    // Green and amber as text: darker in light mode, bright in dark mode.
+    static let horiGreenInk = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(red: 0.22, green: 0.78, blue: 0.42, alpha: 1)
+            : NSColor(red: 31.0 / 255.0, green: 122.0 / 255.0, blue: 61.0 / 255.0, alpha: 1)  // #1f7a3d
+    })
     static let horiAmber = Color(red: 0.98, green: 0.66, blue: 0.16)
+    static let horiAmberInk = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(red: 0.98, green: 0.66, blue: 0.16, alpha: 1)
+            : NSColor(red: 138.0 / 255.0, green: 82.0 / 255.0, blue: 0.0, alpha: 1)  // #8a5200
+    })
     static let horiBlue = Color(red: 0.30, green: 0.56, blue: 0.98)
 }
 
@@ -42,7 +60,7 @@ struct CardTitle: View {
             if let icon = icon {
                 Image(systemName: icon)
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Color.horiAccent)
+                    .foregroundStyle(Color.horiAccentInk)
             }
             Text(text)
                 .font(.system(size: 13, weight: .semibold))
@@ -53,7 +71,7 @@ struct CardTitle: View {
 
 struct PillLabel: View {
     let text: String
-    var color: Color = .horiAccent
+    var color: Color = .horiAccentInk
 
     var body: some View {
         Text(text)
@@ -171,7 +189,7 @@ struct ControlChip: View {
                 .fill(Color.primary.opacity(0.05))
             GeometryReader { geo in
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.horiAccent.opacity(active ? 0.85 : 0))
+                    .fill(active ? Color.horiAccentFill : Color.clear)
                     .frame(width: max(0, geo.size.width * CGFloat(min(1, max(0, level)))))
             }
             HStack(spacing: 5) {
@@ -191,7 +209,7 @@ struct ControlChip: View {
         .frame(height: 30)
         .overlay(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(active ? Color.horiAccent : Color.primary.opacity(0.08), lineWidth: 1)
+                .strokeBorder(active ? Color.horiAccentFill : Color.primary.opacity(0.08), lineWidth: 1)
         )
         .animation(.easeOut(duration: 0.08), value: active)
         .animation(.easeOut(duration: 0.06), value: level)
@@ -200,7 +218,7 @@ struct ControlChip: View {
 
 /// Rounded primary / secondary button styles.
 struct PrimaryButtonStyle: ButtonStyle {
-    var color: Color = .horiAccent
+    var color: Color = .horiAccentFill
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
@@ -211,7 +229,7 @@ struct PrimaryButtonStyle: ButtonStyle {
             .padding(.vertical, 8)
             .background(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(color.opacity(isEnabled ? (configuration.isPressed ? 0.78 : 1.0) : 0.35))
+                    .fill(color.opacity(isEnabled ? 1.0 : 0.35))
             )
             .scaleEffect(configuration.isPressed ? 0.985 : 1)
             .animation(.easeOut(duration: 0.08), value: configuration.isPressed)

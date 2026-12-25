@@ -182,7 +182,7 @@ function sidebarHtml() {
       '<span class="brand-mark">' + wheelMark(30) + '</span>' +
       '<div class="brand-text"><div class="brand-name">HORIDriver</div><div class="brand-sub">Tool</div></div>' +
     '</div>' +
-    '<nav class="tabs" role="tablist">' + tabs + '</nav>' +
+    '<nav class="tabs" role="tablist" aria-label="Sections">' + tabs + '</nav>' +
     '<div class="sidebar-spacer"></div>' +
     '<div class="status-card">' +
       '<div class="status-head"><span class="dot ' + (connected ? 'on' : 'off') + '" id="sbDot"></span><span id="sbHead">' + (connected ? 'Wheel connected' : 'Wheel offline') + '</span></div>' +
@@ -415,8 +415,8 @@ function mainView() {
 
 function setupCardHtml(o) {
   return '<div class="setup-card">' +
-    '<div class="icon-circle" style="--ic: var(--' + (o.color || 'accent') + ')">' + icon(o.icon, 32) + '</div>' +
-    '<div class="badge rounded" style="--ic: var(--' + (o.color || 'accent') + ')">' + esc(o.badge) + '</div>' +
+    '<div class="icon-circle" style="--ic: var(--' + (o.color || 'accent-ink') + ')">' + icon(o.icon, 32) + '</div>' +
+    '<div class="badge rounded" style="--ic: var(--' + (o.color || 'accent-ink') + ')">' + esc(o.badge) + '</div>' +
     '<div class="setup-title">' + esc(o.title) + '</div>' +
     '<div class="setup-msg">' + esc(o.message) + '</div>' +
     '<div class="setup-btns">' +
@@ -619,7 +619,7 @@ function updateLive() {
       const chip = document.getElementById('chip' + c.idx);
       const ct = document.getElementById('chiptext' + c.idx);
       const cap = document.getElementById('cap' + c.idx);
-      if (chip) chip.style.background = pressed ? 'var(--accent)' : 'var(--fill-07)';
+      if (chip) chip.style.background = pressed ? 'var(--accent-fill)' : 'var(--fill-07)';
       if (fill) {
         fill.style.width = (pressed ? 100 : level * 100) + '%';
         fill.style.opacity = pressed ? '1' : String(0.35 * level);
@@ -654,9 +654,9 @@ function updateLive() {
     let color, ic, text;
     if (!l.hasInput) { color = 'blue'; ic = 'arrowsH'; text = 'Turn the wheel to see live values.'; }
     else if (!hasData) { color = 'blue'; ic = 'arrowsH'; text = 'No recent wheel data. Touch the wheel to check for drift.'; }
-    else if (drifting) { color = 'amber'; ic = 'warn'; text = 'Drift detected: the wheel is near center but macOS still gets ' + num(l.outLX) + '. Press Zero Center below to fix it.'; }
+    else if (drifting) { color = 'amber-ink'; ic = 'warn'; text = 'Drift detected: the wheel is near center but macOS still gets ' + num(l.outLX) + '. Press Zero Center below to fix it.'; }
     else if (resting) {
-      color = 'green'; ic = 'checkCircle';
+      color = 'green-ink'; ic = 'checkCircle';
       text = num(l.outLX) === 0 ? 'No drift. The wheel rests at center and macOS gets zero.' : 'No drift. The wheel rests near center. macOS gets only ' + num(l.outLX) + '.';
     }
     else { color = 'blue'; ic = 'arrowsH'; text = 'Wheel is turned. Let go of the wheel so it rests straight to check drift.'; }
@@ -673,8 +673,10 @@ function updateLive() {
 
     // Calibration
     setText('calRaw', 'Calibrate once if the wheel pulls to one side or does not reach full lock. Raw value now: ' + rawSteer);
-    const canLeft = rawSteer < center - span * 0.10;
-    const canRight = rawSteer > center + span * 0.10;
+    // Locks need real wheel input: with no data rawSteer is 0 and a saved
+    // center far from zero would otherwise enable a lock with a bogus value.
+    const canLeft = !!l.hasInput && rawSteer < center - span * 0.10;
+    const canRight = !!l.hasInput && rawSteer > center + span * 0.10;
     setText('calD1', 'Zeroes the center. This also fixes drift.');
     setText('calD2', canLeft ? 'At the left lock. Press to save this position.' : 'Turn further left until the button turns on.');
     setText('calD3', canRight ? 'At the right lock. Press to save this position.' : 'Turn further right until the button turns on.');
@@ -733,6 +735,13 @@ function toggleJump() {
   const b = document.getElementById('jumpLatest');
   if (b) b.hidden = followTail;
 }
+// A log that now fits on screen cannot be scrolled up: turn follow-tail back
+// on and hide "Jump to latest" (replacing the text fires no scroll event).
+function maybeFollowShortLog() {
+  if (followTail) return;
+  const box = document.getElementById('logBox');
+  if (box && box.scrollHeight <= box.clientHeight + 24) { followTail = true; toggleJump(); }
+}
 function updateLogs() {
   const pre = document.getElementById('logText');
   if (!pre) return;
@@ -742,6 +751,7 @@ function updateLogs() {
     pre.textContent = text;
     setText('logLines', logLineCount(logs) + ' lines');
     if (followTail) scrollLogBottom();
+    else maybeFollowShortLog();
   }
 }
 function updateAlert(msg) {
@@ -760,6 +770,10 @@ function updateAlert(msg) {
   const a = document.getElementById('alert');
   const m = document.getElementById('alertMsg');
   if (!a) return;
+  // The page behind an open alert is inert: keyboard, pointer and assistive
+  // tech cannot reach it until the alert closes.
+  const rootEl = document.getElementById('root');
+  if (rootEl) rootEl.inert = !!S.alert;
   if (S.alert) {
     if (m.textContent !== S.alert) m.textContent = S.alert;
     const wasHidden = a.hidden;
@@ -768,8 +782,12 @@ function updateAlert(msg) {
       // Remember where focus was so closing the dialog returns it there.
       const active = document.activeElement;
       alertReturnFocus = (active && active !== document.body && document.contains(active) && !a.contains(active)) ? active : null;
+      const box = a.querySelector('.alert-box');
+      if (box) box.scrollTop = 0;
       const ok = document.getElementById('alertOk');
       if (ok) ok.focus();
+      // A long message can make focus scroll the box: show the top first.
+      if (box) box.scrollTop = 0;
     }
   } else if (!a.hidden) {
     a.hidden = true;
@@ -803,6 +821,9 @@ function dismissAlert() {
   const a = document.getElementById('alert');
   const wasOpen = a && !a.hidden;
   if (a) a.hidden = true;
+  // The page must be reachable again before focus returns to it.
+  const rootEl = document.getElementById('root');
+  if (rootEl) rootEl.inert = false;
   if (wasOpen) restoreAlertFocus();
   send({ cmd: 'dismissAlert' });
 }
@@ -841,6 +862,7 @@ function render() {
         });
       }
     }
+    maybeFollowShortLog();
   }
   syncAllUi();
   updateLive();
