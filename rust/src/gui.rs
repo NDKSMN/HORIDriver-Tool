@@ -803,6 +803,67 @@ fn build_html() -> String {
     html.replace("/*__STYLES__*/", css).replace("/*__SCRIPT__*/", js)
 }
 
+/// Standard macOS menu bar: app menu (About, Hide, Quit), Edit (copy/paste
+/// for the log text) and Window (Minimize, Zoom, Close).  All items are
+/// native, so Cmd+Q, Cmd+W, Cmd+M, Cmd+H and Cmd+C reach AppKit directly.
+#[cfg(target_os = "macos")]
+fn install_menu_bar() {
+    use muda::{AboutMetadata, Menu, PredefinedMenuItem, Submenu};
+    let menu = Menu::new();
+
+    let app_menu = Submenu::new("HORIDriver Tool", true);
+    app_menu.append_items(&[
+        &PredefinedMenuItem::about(
+            None,
+            Some(AboutMetadata {
+                name: Some("HORIDriver Tool".to_string()),
+                version: Some(store::bundle_version()),
+                ..Default::default()
+            }),
+        ),
+        &PredefinedMenuItem::separator(),
+        &PredefinedMenuItem::services(None),
+        &PredefinedMenuItem::separator(),
+        &PredefinedMenuItem::hide(None),
+        &PredefinedMenuItem::hide_others(None),
+        &PredefinedMenuItem::show_all(None),
+        &PredefinedMenuItem::separator(),
+        &PredefinedMenuItem::quit(None),
+    ])
+    .expect("app menu items");
+
+    let edit_menu = Submenu::new("Edit", true);
+    edit_menu.append_items(&[
+        &PredefinedMenuItem::undo(None),
+        &PredefinedMenuItem::redo(None),
+        &PredefinedMenuItem::separator(),
+        &PredefinedMenuItem::cut(None),
+        &PredefinedMenuItem::copy(None),
+        &PredefinedMenuItem::paste(None),
+        &PredefinedMenuItem::select_all(None),
+    ])
+    .expect("edit menu items");
+
+    let window_menu = Submenu::new("Window", true);
+    window_menu.append_items(&[
+        &PredefinedMenuItem::minimize(None),
+        &PredefinedMenuItem::maximize(None),
+        &PredefinedMenuItem::separator(),
+        &PredefinedMenuItem::close_window(None),
+        &PredefinedMenuItem::separator(),
+        &PredefinedMenuItem::bring_all_to_front(None),
+    ])
+    .expect("window menu items");
+
+    menu.append_items(&[&app_menu, &edit_menu, &window_menu])
+        .expect("menu bar items");
+    menu.init_for_nsapp();
+    window_menu.set_as_windows_menu_for_nsapp();
+    // Keep the root menu alive for the life of the app: muda's Drop removes
+    // the native main menu from NSApp when the last handle goes away.
+    std::mem::forget(menu);
+}
+
 pub fn run_gui() -> wry::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     let demo = args.iter().any(|a| a == "--demo");
@@ -848,12 +909,20 @@ pub fn run_gui() -> wry::Result<()> {
 
     let mut webview = Some(webview);
     let mut next_tick = Instant::now();
+    let mut menu_installed = false;
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(50));
         match event {
             Event::NewEvents(StartCause::ResumeTimeReached { .. }) | Event::MainEventsCleared => {
                 if Instant::now() >= next_tick {
                     next_tick = Instant::now() + Duration::from_millis(50);
+                    // Install the menu bar after startup: Tao sets up its own
+                    // minimal app menu while the app finishes launching.
+                    #[cfg(target_os = "macos")]
+                    if !menu_installed {
+                        install_menu_bar();
+                        menu_installed = true;
+                    }
                     let payload = {
                         let mut m = model.lock().unwrap_or_else(|e| e.into_inner());
                         m.tick(&model);

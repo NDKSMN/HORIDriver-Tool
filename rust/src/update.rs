@@ -259,14 +259,25 @@ pub fn download_and_stage(release: &ReleaseInfo, allow_same_as_current: bool) ->
     result
 }
 
-/// True when `path` itself (not a symlink to something else) is a directory.
-fn real_dir(path: &std::path::Path) -> bool {
-    fs::symlink_metadata(path).map(|m| m.file_type().is_dir()).unwrap_or(false)
-}
-
-/// True when `path` itself (not a symlink) is a regular file.
-fn real_file(path: &std::path::Path) -> bool {
-    fs::symlink_metadata(path).map(|m| m.file_type().is_file()).unwrap_or(false)
+/// True when `path` or any entry below it is a symbolic link.
+fn tree_has_link(path: &std::path::Path) -> bool {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(_) => return false,
+    };
+    if meta.file_type().is_symlink() {
+        return true;
+    }
+    if meta.file_type().is_dir() {
+        if let Ok(entries) = fs::read_dir(path) {
+            for entry in entries.flatten() {
+                if tree_has_link(&entry.path()) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
 
 fn stage_inner(release: &ReleaseInfo, asset_url: &str, allow_same_as_current: bool) -> Result<(), String> {
@@ -302,16 +313,11 @@ fn stage_inner(release: &ReleaseInfo, asset_url: &str, allow_same_as_current: bo
     }
 
     // `ditto` keeps symlinks from the zip.  The install script runs as root,
-    // so refuse a staged bundle whose app, kext folder, or plists are links
-    // (the link target would be copied into /Applications).
+    // so refuse a staged bundle that has a link anywhere inside it: the link
+    // target would be copied into /Applications or the app would not launch.
     let app_dir = staged_app_url();
     let kext_dir = app_dir.join("Contents/Resources/HORIGIPWheel.kext");
-    if !real_dir(&app_dir)
-        || !real_dir(&app_dir.join("Contents"))
-        || !real_file(&app_dir.join("Contents/Info.plist"))
-        || !real_dir(&kext_dir)
-        || !real_file(&kext_dir.join("Contents/Info.plist"))
-    {
+    if tree_has_link(&app_dir) {
         return Err("the downloaded update contains links where the app bundle is expected".to_string());
     }
 
@@ -330,12 +336,15 @@ fn stage_inner(release: &ReleaseInfo, asset_url: &str, allow_same_as_current: bo
             return Err(format!("the downloaded update is the {} edition, not the Rust edition", edition));
         }
     }
-    let kext_info = staged_app_url().join("Contents/Resources/HORIGIPWheel.kext/Contents/Info.plist");
+    if !kext_dir.join("Contents").is_dir() {
+        return Err("the downloaded app does not include HORIGIPWheel.kext".to_string());
+    }
+    let kext_info = kext_dir.join("Contents/Info.plist");
     let kext_version = store::plist_string(&kext_info, "CFBundleShortVersionString").ok_or_else(|| "the downloaded app does not include HORIGIPWheel.kext".to_string())?;
     if compare_versions(&kext_version, &release.version) != 0 {
         return Err(format!("the bundled kext version {} does not match release {}", kext_version, release.version));
     }
-    fs::write(staged_version_url(), staged_version.as_bytes()).map_err(|e| format!("could not record the staged update version: {}", e))?;
+    store::write_atomic(&staged_version_url(), staged_version.as_bytes()).map_err(|e| format!("could not record the staged update version: {}", e))?;
     let _ = fs::remove_file(&zip_url);
     store::agent_log(&format!(
         "Update {} (kext {}) downloaded and staged in {}",
@@ -671,6 +680,30 @@ fn install(staged: &str, state: &mut UpdateState) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tree_link_guard_walks_the_bundle() {
+        use std::os::unix::fs::symlink;
+        let base = std::env::temp_dir().join(format!(
+            "hori-link-guard-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let app = base.join("App.app");
+        fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
+        fs::write(app.join("Contents/MacOS/Tool"), b"x").unwrap();
+        assert!(!tree_has_link(&app));
+        assert!(!tree_has_link(&base.join("missing")));
+        let victim = base.join("victim");
+        fs::write(&victim, b"v").unwrap();
+        fs::remove_file(app.join("Contents/MacOS/Tool")).unwrap();
+        symlink(&victim, app.join("Contents/MacOS/Tool")).unwrap();
+        assert!(tree_has_link(&app));
+        let _ = fs::remove_dir_all(&base);
+    }
 
     fn feed(assets: &[&str]) -> Vec<u8> {
         let list: Vec<String> = assets

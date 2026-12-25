@@ -136,7 +136,7 @@ Questions, test results, bug reports and team applications have a home on the **
 
 | Item | Requirement |
 |------|-------------|
-| macOS | macOS 26 (x86_64) — tested on macOS 26.6.2. The kext links against macOS 26 kernel libraries, so older macOS versions are not supported. The app deployment target is 14.0, but the driver needs macOS 26. |
+| macOS | macOS 26 (x86_64) — tested on macOS 26.6.2. The kext links against macOS 26 kernel libraries, so older macOS versions are not supported. |
 | Hardware | **Tested:** HORI Racing Wheel Overdrive for Xbox Series X (`0F0D:0152`) or Xbox One (`0F0D:0151`). **Might work on more wheels, maybe all of them — needs testing** ([help test](#wheel-compatibility-and-testing)). |
 | Permissions | Administrator password for driver install / updates (macOS asks through the normal dialog) |
 | Build tools | Xcode Command Line Tools (`swiftc`, `clang`, `codesign`, `iconutil`) — no full Xcode needed |
@@ -268,10 +268,10 @@ No "Update now?" question is asked first — the worker downloads and installs b
 
 ```bash
 "/Applications/HORIDriver Tool.app/Contents/MacOS/HORIDriverTool" --check-updates
-# current=<version> latest=<version> newer=false asset=HORIDriverTool-<version>.zip kext=<version> kextNewer=false
+# current=<version> latest=<version> newer=false asset=none kext=<version> kextNewer=false
 ```
 
-(The Rust edition prints `asset=HORIDriverTool_Rust.zip` when a newer Rust release exists.)
+(When a newer release exists, the Rust edition prints `asset=HORIDriverTool_Rust.zip` and the SwiftUI edition prints `asset=HORIDriverTool-<version>.zip`.)
 
 ---
 
