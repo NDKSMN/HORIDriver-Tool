@@ -278,13 +278,24 @@ enum DriverInstall {
         SRC=\(shellQuote(source))
         DST=\(shellQuote(installedPath))
         \(UpdateChecker.treeDigestFunction)
-        GOT="$(digest_tree "$SRC")"
+        if [ ! -d "$SRC" ]; then echo "kext source missing"; exit 16; fi
+        # Copy into a root-owned private folder first: hashing the user-writable
+        # source directly leaves a window between the check and the copy below.
+        TMP="$(/usr/bin/mktemp -d /private/tmp/horidriver-kext.XXXXXX)" || exit 16
+        trap '/bin/rm -rf "$TMP"' EXIT
+        SNAP="$TMP/kext"
+        /bin/cp -R "$SRC" "$SNAP" || exit 16
+        if [ -n "$(/usr/bin/find "$SNAP" ! -type f ! -type d -print -quit 2>/dev/null)" ]; then
+            echo "The kext files contain links or special files. Nothing was installed." >&2
+            exit 17
+        fi
+        GOT="$(digest_tree "$SNAP")"
         if [ -z "\(digest)" ] || [ "$GOT" != "\(digest)" ]; then
             echo "The kext files changed after they were checked. Nothing was installed." >&2
             exit 15
         fi
         /bin/rm -rf "$DST" || exit 10
-        /bin/cp -R "$SRC" "$DST" || exit 11
+        /bin/cp -R "$SNAP" "$DST" || exit 11
         /usr/sbin/chown -R root:wheel "$DST" || exit 12
         /bin/chmod -R 755 "$DST" || exit 13
         OUT=$(/usr/bin/kmutil load -z -p "$DST" 2>&1)

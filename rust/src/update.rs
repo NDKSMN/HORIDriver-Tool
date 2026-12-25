@@ -466,7 +466,18 @@ APP={app}
 KEXT="$APP/Contents/Resources/HORIGIPWheel.kext"
 {DIGEST_FN}
 if [ ! -d "$NEWAPP" ]; then echo "staged app missing"; exit 20; fi
-GOT="$(digest_tree "$NEWAPP")"
+# Copy the staged bundle into a root-owned private folder first.  The staging
+# folder is user-writable and hashing it directly leaves a window between the
+# check and the copy below.
+TMP="$(/usr/bin/mktemp -d /private/tmp/horidriver-update.XXXXXX)" || exit 19
+trap '/bin/rm -rf "$TMP"' EXIT
+SNAP="$TMP/app"
+/usr/bin/ditto "$NEWAPP" "$SNAP" || exit 19
+if [ -n "$(/usr/bin/find "$SNAP" ! -type f ! -type d -print -quit 2>/dev/null)" ]; then
+    echo "The staged update contains links or special files. Nothing was installed." >&2
+    exit 30
+fi
+GOT="$(digest_tree "$SNAP")"
 if [ -z "{digest}" ] || [ "$GOT" != "{digest}" ]; then
     echo "The staged update changed after it was checked. Nothing was installed." >&2
     exit 29
@@ -482,7 +493,7 @@ for pid in $(/usr/bin/pgrep -x HORIDriverTool 2>/dev/null); do
 done
 /bin/sleep 1
 /bin/rm -rf "$APP" || exit 21
-/usr/bin/ditto "$NEWAPP" "$APP" || exit 22
+/usr/bin/ditto "$SNAP" "$APP" || exit 22
 /usr/sbin/chown -R root:wheel "$APP" || exit 23
 /bin/chmod -R 755 "$APP" || exit 24
 if [ -d "$KEXT" ]; then
@@ -858,12 +869,19 @@ mod tests {
         let digest = store::tree_digest(&app).expect("digest");
         let script = make_install_script_for(&app, &digest);
         assert!(script.contains(&digest));
-        assert!(script.contains("GOT=\"$(digest_tree \"$NEWAPP\")\""));
-        assert!(script.contains("exit 29"));
-        let check = script.find("digest_tree \"$NEWAPP\"").unwrap();
+        assert!(script.contains("GOT=\"$(digest_tree \"$SNAP\")\""));
+        assert!(script.contains("exit 29") && script.contains("exit 30"));
+        assert!(script.contains("mktemp -d") && script.contains("! -type f ! -type d"));
+        let snapshot = script.find("ditto \"$NEWAPP\" \"$SNAP\"").unwrap();
+        let check = script.find("digest_tree \"$SNAP\"").unwrap();
         let stop = script.find("pgrep -x HORIDriverTool").unwrap();
-        let copy = script.find("ditto \"$NEWAPP\"").unwrap();
-        assert!(check < stop && check < copy, "digest check runs first");
+        let copy = script.find("ditto \"$SNAP\" \"$APP\"").unwrap();
+        assert!(snapshot < check && check < stop && check < copy, "snapshot, digest check on the snapshot, then stop and copy");
+        assert!(!script.contains("ditto \"$NEWAPP\" \"$APP\""), "the user-writable folder is never copied to the app");
+        let script_path = base.join("install.sh");
+        fs::write(&script_path, &script).unwrap();
+        let syntax = std::process::Command::new("/bin/bash").arg("-n").arg(&script_path).output().unwrap();
+        assert!(syntax.status.success(), "generated install script passes bash -n");
         // The shell function embedded in the script prints the same digest
         // that tree_digest computed before the prompt.
         let fn_out = std::process::Command::new("/bin/bash")
@@ -883,6 +901,9 @@ mod tests {
         let script2 = make_install_script_for(&app, &digest);
         assert!(script2.contains(&digest));
         assert!(!script2.contains(&new_digest));
+        // Editing the staged app after staging no longer matters: the script
+        // hashes its root-owned snapshot, which then differs from the digest.
+        assert!(script2.contains("digest_tree \"$SNAP\""));
         // Without a recorded digest the script carries an empty value and its
         // guard aborts (exit 29) before anything is touched.
         assert!(make_install_script_for(&app, "").contains("[ -z \"\" ]"));

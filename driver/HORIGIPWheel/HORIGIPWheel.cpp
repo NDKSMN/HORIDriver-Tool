@@ -1313,12 +1313,8 @@ OSString *HORIGIPWheel::newTransportString() const
 
 OSNumber *HORIGIPWheel::newLocationIDNumber() const
 {
-    OSNumber *number = _interface
-        ? OSDynamicCast(OSNumber, _interface->getProperty("locationID"))
-        : NULL;
-    if (!number) {
-        number = OSDynamicCast(OSNumber, _interface->getProperty("locationID"));
-    }
+    if (!_interface) return NULL;
+    OSNumber *number = OSDynamicCast(OSNumber, _interface->getProperty("locationID"));
     if (number) return OSNumber::withNumber(number->unsigned32BitValue(), 32);
     return NULL;
 }
