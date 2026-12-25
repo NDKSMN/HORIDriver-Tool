@@ -14,7 +14,7 @@ struct HORIDriverToolApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(model)
-                .environmentObject(model.liveStore)
+                .environment(model.liveStore)
                 .frame(minWidth: 980, minHeight: 660)
                 .preferredColorScheme(nil)
         }
@@ -40,13 +40,10 @@ struct RootView: View {
             ZStack {
                 if model.isReady {
                     MainView()
-                        .transition(.opacity)
                 } else {
                     SetupView()
-                        .transition(.opacity.combined(with: .scale(scale: 1.012)))
                 }
             }
-            .animation(.easeOut(duration: 0.22), value: model.isReady)
         }
         .onAppear { model.start() }
         .alert("HORIDriver Tool", isPresented: Binding(
@@ -81,15 +78,10 @@ struct MainView: View {
                     content
                         .id(model.selectedTab)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .transition(.asymmetric(
-                            insertion: .opacity.combined(with: .offset(y: 4)),
-                            removal: .opacity
-                        ))
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color(nsColor: .windowBackgroundColor))
                 .clipped()
-                .animation(.easeOut(duration: 0.18), value: model.selectedTab)
             }
         }
         .ignoresSafeArea(.container, edges: .top)
@@ -151,7 +143,7 @@ struct SidebarView: View {
                 .padding(.bottom, 10)
         }
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(.ultraThinMaterial)
+        .background(Color.horiSidebar)
     }
 }
 
@@ -176,7 +168,6 @@ struct SidebarTabButton: View {
                     Circle()
                         .fill(Color.horiAccentInk)
                         .frame(width: 6, height: 6)
-                        .transition(.scale.combined(with: .opacity))
                 }
             }
             .padding(.horizontal, 11)
@@ -190,16 +181,13 @@ struct SidebarTabButton: View {
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? [.isSelected] : [])
         .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.15), value: selected)
-        .animation(.easeOut(duration: 0.15), value: hovering)
     }
 }
 
 struct SidebarStatusCard: View {
     @EnvironmentObject var model: AppModel
-    @EnvironmentObject var liveStore: LiveStore
 
-    private var connected: Bool { model.isReady && liveStore.state.active }
+    private var connected: Bool { model.wheelConnected }
     private var modelName: String {
         let v = model.info?.model ?? ""
         return v.isEmpty ? "HORI Racing Wheel" : v
@@ -215,7 +203,6 @@ struct SidebarStatusCard: View {
                 Circle()
                     .fill(connected ? Color.horiGreen : Color.horiAmberInk)
                     .frame(width: 8, height: 8)
-                    .animation(.easeOut(duration: 0.25), value: connected)
                 Text(connected ? "Wheel connected" : "Wheel offline")
                     .font(.system(size: 11.5, weight: .semibold))
                 Spacer(minLength: 0)
@@ -269,7 +256,6 @@ struct TopBarView: View {
                           systemImage: model.copyFlash ? "checkmark" : "doc.on.doc")
                 }
                 .buttonStyle(SecondaryButtonStyle())
-                .animation(.easeOut(duration: 0.15), value: model.copyFlash)
             }
 
             if model.hasUnsavedChanges {
@@ -282,12 +268,10 @@ struct TopBarView: View {
                         .foregroundStyle(.secondary)
                 }
                 .padding(.trailing, 2)
-                .transition(.opacity)
             } else if model.savedFlash {
                 Text("Saved to driver")
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(Color.horiGreenInk)
-                    .transition(.opacity)
             }
 
             Button {
@@ -309,8 +293,6 @@ struct TopBarView: View {
                 WindowDragArea()
             }
         )
-        .animation(.easeOut(duration: 0.2), value: model.hasUnsavedChanges)
-        .animation(.easeOut(duration: 0.2), value: model.savedFlash)
     }
 }
 
@@ -332,9 +314,7 @@ struct SetupView: View {
                 ZStack {
                     content
                         .id(setupKey)
-                        .transition(.opacity.combined(with: .scale(scale: 0.98)))
                 }
-                .animation(.easeOut(duration: 0.22), value: setupKey)
                 Spacer()
             }
             .padding(.horizontal, 28)

@@ -189,7 +189,7 @@ function sidebarHtml() {
       '<div class="status-model">' + esc(modelName) + '</div>' +
       '<div class="status-foot">Driver ' + esc(driverVersion) + ' · Xbox 360 mode</div>' +
     '</div>' +
-    '<div class="sidebar-version">HORIDriver Tool ' + esc(S.version || '') + '</div>' +
+    '<div class="sidebar-version">HORIDriver Tool ' + esc(S.version || '') + ' · <span class="sidebar-edition">Rust</span></div>' +
   '</aside>';
 }
 

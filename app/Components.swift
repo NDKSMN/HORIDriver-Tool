@@ -25,6 +25,12 @@ extension Color {
             : NSColor(red: 138.0 / 255.0, green: 82.0 / 255.0, blue: 0.0, alpha: 1)  // #8a5200
     })
     static let horiBlue = Color(red: 0.30, green: 0.56, blue: 0.98)
+    // Flat sidebar color that matches the Rust edition (no live blur material).
+    static let horiSidebar = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(red: 40.0 / 255.0, green: 39.0 / 255.0, blue: 40.0 / 255.0, alpha: 1)  // #282728
+            : NSColor(red: 243.0 / 255.0, green: 243.0 / 255.0, blue: 243.0 / 255.0, alpha: 1) // #f3f3f3
+    })
 }
 
 struct CardView<Content: View>: View {
@@ -92,7 +98,6 @@ struct LiveDot: View {
         Circle()
             .fill(active ? color : Color.primary.opacity(0.16))
             .frame(width: 9, height: 9)
-            .animation(.easeOut(duration: 0.2), value: active)
     }
 }
 
@@ -226,10 +231,8 @@ struct PrimaryButtonStyle: ButtonStyle {
             .padding(.vertical, 8)
             .background(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(color.opacity(isEnabled ? 1.0 : 0.35))
+                    .fill(color.opacity(isEnabled ? (configuration.isPressed ? 0.8 : 1.0) : 0.35))
             )
-            .scaleEffect(configuration.isPressed ? 0.985 : 1)
-            .animation(.easeOut(duration: 0.08), value: configuration.isPressed)
             .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
     }
 }
@@ -251,8 +254,6 @@ struct SecondaryButtonStyle: ButtonStyle {
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
                     .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
             )
-            .scaleEffect(configuration.isPressed ? 0.985 : 1)
-            .animation(.easeOut(duration: 0.08), value: configuration.isPressed)
             .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
     }
 }

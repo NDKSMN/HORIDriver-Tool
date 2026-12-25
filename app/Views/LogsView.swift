@@ -89,9 +89,7 @@ struct LogsView: View {
                         Button {
                             followTail = true
                             autoScrolling = true
-                            withAnimation(.easeOut(duration: 0.15)) {
-                                proxy.scrollTo("logBottom", anchor: .bottom)
-                            }
+                            proxy.scrollTo("logBottom", anchor: .bottom)
                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
                                 autoScrolling = false
                             }
@@ -100,10 +98,8 @@ struct LogsView: View {
                         }
                         .buttonStyle(SecondaryButtonStyle())
                         .padding(10)
-                        .transition(.opacity.combined(with: .move(edge: .bottom)))
                     }
                 }
-                .animation(.easeOut(duration: 0.15), value: followTail)
                 .onPreferenceChange(LogBottomPreferenceKey.self) { value in
                     guard viewportHeight > 0 else { return }
                     if value.text != lastSeenText {
