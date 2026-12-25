@@ -57,6 +57,7 @@ enum UpdateChecker {
     static var stagingDir: URL { supportDir.appendingPathComponent("Update", isDirectory: true) }
     static var stagedAppURL: URL { stagingDir.appendingPathComponent(appName) }
     static var stagedVersionURL: URL { stagingDir.appendingPathComponent("staged_version.txt") }
+    static var stagedDigestURL: URL { stagingDir.appendingPathComponent("staged_digest.txt") }
     static var stagedZipURL: URL { stagingDir.appendingPathComponent("update.zip") }
 
     // MARK: Versions
@@ -231,7 +232,7 @@ enum UpdateChecker {
         defer { if !succeeded { clearStaging() } }
 
         // Remove any older staged files.
-        for name in [appName, "update.zip", "staged_version.txt"] {
+        for name in [appName, "update.zip", "staged_version.txt", "staged_digest.txt"] {
             try? FileManager.default.removeItem(at: stagingDir.appendingPathComponent(name))
         }
 
@@ -332,6 +333,17 @@ enum UpdateChecker {
         guard compareVersions(kextVersion, release.version) == 0 else {
             return "the bundled kext version \(kextVersion) does not match release \(release.version)"
         }
+        // Remember the digest of the validated bundle now.  The install script
+        // embeds this stored value (never a fresh hash), so a bundle swapped in
+        // the user-writable staging folder after this point fails the root check.
+        guard let digest = treeDigest(stagedAppURL.path) else {
+            return "could not hash the staged update"
+        }
+        do {
+            try digest.write(to: stagedDigestURL, atomically: true, encoding: .utf8)
+        } catch {
+            return "could not record the staged update digest: \(error.localizedDescription)"
+        }
         do {
             try stagedVersion.write(to: stagedVersionURL, atomically: true, encoding: .utf8)
         } catch {
@@ -341,6 +353,16 @@ enum UpdateChecker {
         succeeded = true
         AppLog.log("Update \(stagedVersion) (kext \(kextVersion)) downloaded and staged in \(stagingDir.path)", source: "agent")
         return nil
+    }
+
+    /// Digest recorded when the update was staged.  Only this stored value is
+    /// put into the install script; the staged files are never hashed again at
+    /// install time, or a swap after validation would pass.
+    static func stagedDigest() -> String? {
+        guard let raw = try? String(contentsOf: stagedDigestURL, encoding: .utf8) else { return nil }
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.count == 64, text.allSatisfy({ $0.isHexDigit }) else { return nil }
+        return text
     }
 
     static func stagedVersion() -> String? {
@@ -435,8 +457,9 @@ enum UpdateChecker {
     static func makeInstallScript() -> String {
         let newApp = stagedAppURL.path
         let dstApp = installedAppPath
-        // Re-checked as root before anything is stopped or copied.
-        let digest = treeDigest(newApp) ?? ""
+        // The digest saved at staging time, re-checked as root before anything
+        // is stopped or copied.
+        let digest = stagedDigest() ?? ""
         return """
         #!/bin/bash
         set -u
@@ -517,9 +540,10 @@ enum UpdateChecker {
     /// only when the script finished and printed "install-ok".  The prompt is
     /// given up to 5 minutes; after that the worker keeps running.
     static func installStaged() -> Bool {
-        // Hash first: a missing or unreadable staged app fails before any prompt.
-        guard treeDigest(stagedAppURL.path) != nil else {
-            AppLog.log("Could not read the staged update files", source: "agent")
+        // The digest recorded when the update was staged is required; without
+        // it the root script would abort, so fail before any prompt.
+        guard stagedDigest() != nil else {
+            AppLog.log("Staged update digest is missing; download the update again", source: "agent")
             return false
         }
         let scriptPath = NSTemporaryDirectory() + "horidriver_update_\(getpid())_\(UUID().uuidString).sh"
@@ -573,6 +597,9 @@ enum UpdateAgent {
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
         let out = String(decoding: data, as: UTF8.self)
+        // A timed-out dialog is no answer even if the text also names the
+        // default button: `gave up:true` must never trigger a restart.
+        guard !out.contains("gave up:true") else { return nil }
         guard let range = out.range(of: "button returned:") else { return nil }
         let tail = out[range.upperBound...]
         let value = (tail.split(separator: ",").first.map(String.init) ?? String(tail))

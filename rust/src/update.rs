@@ -72,6 +72,9 @@ pub fn staged_app_url() -> PathBuf {
 pub fn staged_version_url() -> PathBuf {
     store::staging_dir().join("staged_version.txt")
 }
+pub fn staged_digest_url() -> PathBuf {
+    store::staging_dir().join("staged_digest.txt")
+}
 pub fn staged_zip_url() -> PathBuf {
     store::staging_dir().join("update.zip")
 }
@@ -294,7 +297,7 @@ fn tree_has_link(path: &std::path::Path) -> bool {
 }
 
 fn stage_inner(release: &ReleaseInfo, asset_url: &str, allow_same_as_current: bool) -> Result<(), String> {
-    for name in [APP_NAME, "update.zip", "staged_version.txt"] {
+    for name in [APP_NAME, "update.zip", "staged_version.txt", "staged_digest.txt"] {
         let _ = fs::remove_file(store::staging_dir().join(name));
     }
     let zip_url = staged_zip_url();
@@ -370,6 +373,11 @@ fn stage_inner(release: &ReleaseInfo, asset_url: &str, allow_same_as_current: bo
     if compare_versions(&kext_version, &release.version) != 0 {
         return Err(format!("the bundled kext version {} does not match release {}", kext_version, release.version));
     }
+    // Remember the digest of the validated bundle now.  The install script
+    // embeds this stored value (never a fresh hash), so a bundle swapped in
+    // the user-writable staging folder after this point fails the root check.
+    let digest = store::tree_digest(&app_dir).ok_or_else(|| "could not hash the staged update".to_string())?;
+    store::write_atomic(&staged_digest_url(), digest.as_bytes()).map_err(|e| format!("could not record the staged update digest: {}", e))?;
     store::write_atomic(&staged_version_url(), staged_version.as_bytes()).map_err(|e| format!("could not record the staged update version: {}", e))?;
     let _ = fs::remove_file(&zip_url);
     store::agent_log(&format!(
@@ -394,6 +402,19 @@ pub fn staged_version() -> Option<String> {
     }
 }
 
+/// Digest recorded when the update was staged (see stage_inner).  Only this
+/// stored value is put into the install script; the staged files are never
+/// hashed again at install time, or a swap after validation would pass.
+pub fn staged_digest() -> Option<String> {
+    let raw = fs::read_to_string(staged_digest_url()).ok()?;
+    let text = raw.trim().to_string();
+    if text.len() == 64 && text.chars().all(|c| c.is_ascii_hexdigit()) {
+        Some(text)
+    } else {
+        None
+    }
+}
+
 // MARK: - Privileged install + restart
 
 /// Script that replaces the installed app + kext from the staging folder.
@@ -401,15 +422,15 @@ pub fn staged_version() -> Option<String> {
 /// this succeeds and restarts only if the user clicks "Restart Now".
 /// Run as root through osascript.
 pub fn make_install_script() -> String {
-    make_install_script_for(&staged_app_url())
+    make_install_script_for(&staged_app_url(), staged_digest().as_deref().unwrap_or(""))
 }
 
-/// Same script for a given staged app path.  The digest of the staged app is
-/// re-checked as root before anything is stopped or copied: the staging
-/// folder is user-writable and could be swapped while the prompt is open.
-fn make_install_script_for(staged_app: &std::path::Path) -> String {
+/// Same script for a given staged app path and recorded digest.  The digest
+/// saved at staging time is re-checked as root before anything is stopped or
+/// copied: the staging folder is user-writable and could be swapped while
+/// the prompt is open or between staging and install.
+fn make_install_script_for(staged_app: &std::path::Path, digest: &str) -> String {
     let new_app = staged_app.to_string_lossy().into_owned();
-    let digest = store::tree_digest(staged_app).unwrap_or_default();
     format!(
         r#"#!/bin/bash
 set -u
@@ -498,9 +519,10 @@ fn run_osascript_timeout(script: &str, timeout_secs: u64) -> (i32, String) {
 /// Install the staged app + kext through one admin prompt.  Returns true
 /// only when the script finished and printed "install-ok".
 pub fn install_staged() -> bool {
-    // Hash first: a missing or unreadable staged app fails before any prompt.
-    if store::tree_digest(&staged_app_url()).is_none() {
-        store::agent_log("Could not read the staged update files");
+    // The digest recorded when the update was staged is required; without it
+    // the root script would abort, so fail before any prompt.
+    if staged_digest().is_none() {
+        store::agent_log("Staged update digest is missing; download the update again");
         return false;
     }
     // Unpredictable name and O_EXCL creation: never follow a pre-made link.
@@ -579,7 +601,16 @@ pub fn run_apple_script_dialog(message: &str, buttons: &[&str], default_button: 
         .stderr(Stdio::null())
         .output()
         .ok()?;
-    let text = String::from_utf8_lossy(&out.stdout);
+    dialog_answer(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// Answer button from `display dialog` output.  A dialog that timed out is no
+/// answer even when the text also names the default button (`gave up:true`):
+/// that must never trigger a restart.
+fn dialog_answer(text: &str) -> Option<String> {
+    if text.contains("gave up:true") {
+        return None;
+    }
     let marker = "button returned:";
     let start = text.find(marker)? + marker.len();
     let tail = &text[start..];
@@ -798,7 +829,7 @@ mod tests {
         fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
         fs::write(app.join("Contents/MacOS/Tool"), b"v1").unwrap();
         let digest = store::tree_digest(&app).expect("digest");
-        let script = make_install_script_for(&app);
+        let script = make_install_script_for(&app, &digest);
         assert!(script.contains(&digest));
         assert!(script.contains("GOT=\"$(digest_tree \"$NEWAPP\")\""));
         assert!(script.contains("exit 29"));
@@ -817,12 +848,28 @@ mod tests {
             .unwrap();
         assert!(fn_out.status.success());
         assert_eq!(String::from_utf8_lossy(&fn_out.stdout).trim(), digest);
-        // Editing the staged app changes the digest the next script expects.
+        // Editing the staged app changes its hash, but the script still
+        // carries the digest recorded at staging time: a swapped bundle fails.
         fs::write(app.join("Contents/MacOS/Tool"), b"v2").unwrap();
-        let script2 = make_install_script_for(&app);
-        assert!(!script2.contains(&digest));
-        assert!(script2.contains(&store::tree_digest(&app).unwrap()));
+        let new_digest = store::tree_digest(&app).unwrap();
+        assert_ne!(new_digest, digest);
+        let script2 = make_install_script_for(&app, &digest);
+        assert!(script2.contains(&digest));
+        assert!(!script2.contains(&new_digest));
+        // Without a recorded digest the script carries an empty value and its
+        // guard aborts (exit 29) before anything is touched.
+        assert!(make_install_script_for(&app, "").contains("[ -z \"\" ]"));
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn dialog_timeout_is_no_answer() {
+        assert_eq!(dialog_answer("button returned:Later"), Some("Later".to_string()));
+        assert_eq!(dialog_answer("button returned:Restart Now, gave up:false"), Some("Restart Now".to_string()));
+        assert_eq!(dialog_answer("button returned:Restart Now, gave up:true"), None);
+        assert_eq!(dialog_answer("gave up:true"), None);
+        assert_eq!(dialog_answer("button returned:"), None);
+        assert_eq!(dialog_answer(""), None);
     }
 
     fn feed(assets: &[&str]) -> Vec<u8> {

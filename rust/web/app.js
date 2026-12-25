@@ -677,9 +677,10 @@ function updateLive() {
     // center far from zero would otherwise enable a lock with a bogus value.
     const canLeft = !!l.hasInput && rawSteer < center - span * 0.10;
     const canRight = !!l.hasInput && rawSteer > center + span * 0.10;
-    setText('calD1', 'Zeroes the center. This also fixes drift.');
-    setText('calD2', canLeft ? 'At the left lock. Press to save this position.' : 'Turn further left until the button turns on.');
-    setText('calD3', canRight ? 'At the right lock. Press to save this position.' : 'Turn further right until the button turns on.');
+    const calWait = 'Waiting for wheel input.';
+    setText('calD1', l.hasInput ? 'Zeroes the center. This also fixes drift.' : calWait);
+    setText('calD2', !l.hasInput ? calWait : (canLeft ? 'At the left lock. Press to save this position.' : 'Turn further left until the button turns on.'));
+    setText('calD3', !l.hasInput ? calWait : (canRight ? 'At the right lock. Press to save this position.' : 'Turn further right until the button turns on.'));
     setDisabled('zeroCenter', !l.hasInput);
     setDisabled('setLeftLock', !canLeft);
     setDisabled('setRightLock', !canRight);
@@ -720,7 +721,13 @@ function updateLive() {
 function setText2(el, text) { if (el.textContent !== text) el.textContent = text; }
 function setClass(id, cls) { const el = document.getElementById(id); if (el && el.className !== cls) el.className = cls; }
 function setDisabled(id, off) { const el = document.getElementById(id); if (el) el.disabled = !!off; }
-function announce(text) { const el = document.getElementById('srStatus'); if (el && el.textContent !== text) el.textContent = text; }
+function announce(text) {
+  const el = document.getElementById('srStatus');
+  if (!el) return;
+  // Identical text must still change the node so screen readers announce it
+  // again: append a no-break space and alternate on repeat.
+  el.textContent = el.textContent === text ? text + '\u00a0' : text;
+}
 function logLineCount(logs) {
   if (!logs) return 0;
   const s = String(logs).replace(/\n$/, '');
@@ -740,7 +747,7 @@ function toggleJump() {
 function maybeFollowShortLog() {
   if (followTail) return;
   const box = document.getElementById('logBox');
-  if (box && box.scrollHeight <= box.clientHeight + 24) { followTail = true; toggleJump(); }
+  if (box && box.scrollHeight <= box.clientHeight + 4) { followTail = true; toggleJump(); }
 }
 function updateLogs() {
   const pre = document.getElementById('logText');
@@ -770,27 +777,35 @@ function updateAlert(msg) {
   const a = document.getElementById('alert');
   const m = document.getElementById('alertMsg');
   if (!a) return;
-  // The page behind an open alert is inert: keyboard, pointer and assistive
-  // tech cannot reach it until the alert closes.
   const rootEl = document.getElementById('root');
-  if (rootEl) rootEl.inert = !!S.alert;
   if (S.alert) {
-    if (m.textContent !== S.alert) m.textContent = S.alert;
     const wasHidden = a.hidden;
+    const changed = m.textContent !== S.alert;
+    if (changed) m.textContent = S.alert;
     a.hidden = false;
     if (wasHidden) {
-      // Remember where focus was so closing the dialog returns it there.
+      // Remember where focus was BEFORE the page becomes inert, so closing
+      // the dialog returns it there (WKWebView may blur inert controls).
       const active = document.activeElement;
       alertReturnFocus = (active && active !== document.body && document.contains(active) && !a.contains(active)) ? active : null;
+    }
+    // The page behind an open alert is inert: keyboard, pointer and assistive
+    // tech cannot reach it until the alert closes.
+    if (rootEl) rootEl.inert = true;
+    if (wasHidden) {
       const box = a.querySelector('.alert-box');
       if (box) box.scrollTop = 0;
       const ok = document.getElementById('alertOk');
       if (ok) ok.focus();
       // A long message can make focus scroll the box: show the top first.
       if (box) box.scrollTop = 0;
+    } else if (changed) {
+      // A replaced message must reach screen readers too.
+      announce(S.alert);
     }
   } else if (!a.hidden) {
     a.hidden = true;
+    if (rootEl) rootEl.inert = false;
     restoreAlertFocus();
   }
 }
@@ -851,8 +866,12 @@ function render() {
     const pre = document.getElementById('logText');
     if (pre) pre.textContent = logs.length ? logs : 'Loading logs…';
     setText('logLines', logLineCount(logs) + ' lines');
-    if (followTail) requestAnimationFrame(scrollLogBottom);
-    else if (oldScroll > 0) {
+    if (followTail) {
+      // Scroll now (so the first frame is already at the bottom) and again
+      // after layout settles.
+      scrollLogBottom();
+      requestAnimationFrame(scrollLogBottom);
+    } else if (oldScroll > 0) {
       const nb = document.getElementById('logBox');
       if (nb) {
         nb.scrollTop = oldScroll;

@@ -199,7 +199,10 @@ struct SidebarStatusCard: View {
 
     private var connected: Bool { model.isReady && model.live.active }
     private var modelName: String { model.info?.model ?? "HORI Racing Wheel" }
-    private var driverVersion: String { model.info?.version ?? UpdateChecker.currentVersion }
+    private var driverVersion: String {
+        let v = model.info?.version ?? ""
+        return v.isEmpty ? UpdateChecker.currentVersion : v
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -290,7 +293,6 @@ struct TopBarView: View {
                     .frame(minWidth: 62)
             }
             .buttonStyle(PrimaryButtonStyle())
-            .keyboardShortcut("s", modifiers: .command)
             .help("Save remap and sensitivity settings to the driver (⌘S)")
         }
         .padding(.horizontal, 22)
