@@ -400,6 +400,9 @@ pub fn staged_version() -> Option<String> {
     if !staged_app_url().exists() {
         return None;
     }
+    // A staging folder without its recorded digest is not a valid staged
+    // update: do not try to install it, download it again instead.
+    staged_digest()?;
     let raw = fs::read_to_string(staged_version_url()).ok()?;
     let version = raw.trim().to_string();
     if version.is_empty() {
@@ -487,7 +490,7 @@ exit 0
 /// Run osascript with a timeout so an ignored password prompt can never
 /// block the worker forever.  Returns (status, output); status -1 means
 /// launch failure or timeout.
-fn run_osascript_timeout(script: &str, timeout_secs: u64) -> (i32, String) {
+pub(crate) fn run_osascript_timeout(script: &str, timeout_secs: u64) -> (i32, String) {
     let mut child = match std::process::Command::new("/usr/bin/osascript")
         .arg("-e")
         .arg(script)

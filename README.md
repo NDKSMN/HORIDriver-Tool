@@ -179,7 +179,7 @@ Run those as root, then restart.
 
 ### Boot helper (recommended)
 
-The app installs only the kext. If the wheel is not detected after a restart or a re-plug, install the boot helper (`driver/setup_helper.sh`). It keeps the wheel in USB configuration 1 (macOS needs that to publish the interface the driver matches) and reloads the driver if it is not loaded. See [`driver/helper/README.md`](driver/helper/README.md).
+The app installs only the kext. If the wheel is not detected after a restart or a re-plug, install the boot helper (`driver/setup_helper.sh`). It keeps the wheel in USB configuration 1 (macOS needs that to publish the interface the driver matches) and reloads the driver if it is not loaded. Build the helper binary first (`driver/helper/wheel_config`, needs `libusb`; see [`driver/helper/README.md`](driver/helper/README.md)): `setup_helper.sh` stops with an error if the binary is missing.
 
 ---
 
@@ -318,7 +318,7 @@ flowchart LR
   3. Zero anything inside `deadzonePct10` around center and rescale the rest.
   4. Multiply by `(900 / rangeDeg) × (sensitivity / 100)` and clamp to ±32767.
 - **Safe GIP parsing**: chunked metadata is capped at 64 KiB with overflow-safe bounds checks, chunk progress is only ACKed for valid offsets, and allocations are freed on every path.
-- **User client** (`HORIUserClient`, type `'HIRI'`): structure methods `GetInfo`, `GetConfig`, `ApplyConfig` (preview), `SetConfig` (save + log), `GetState`, `GetLog` (4 KB chunks), `ClearLog`. Shared blob layouts are in [`HORIProtocol.h`](driver/HORIGIPWheel/HORIProtocol.h).
+- **User client** (`HORIUserClient`, type `'HIRI'`): structure methods `GetInfo`, `GetConfig`, `ApplyConfig` (preview), `SetConfig` (save + log), `GetState`, `GetLog` (4000-byte chunks), `ClearLog`. Shared blob layouts are in [`HORIProtocol.h`](driver/HORIGIPWheel/HORIProtocol.h).
 - **Logs**: `horilog()` writes to `IOLog` and to a 32 KB in-kernel ring buffer (`[seconds.millis] message`) readable by the app.
 - **Recovery**: a 2 s watchdog resets the USB device after 45 s of silence; normal unplug/re-plug creates a fresh driver instance and reruns the handshake.
 - **The release version** is written in `Info.plist`, `kmod_info.c`, `HORIGIPWheel.h`, the bundled kext, the installed kext and the build output. The app and the kext always carry the same version: the updater only accepts a staged app + kext that match the release.
@@ -430,7 +430,7 @@ HORIGIPWeelMacDriver/
 
 | Problem | Fix |
 |---------|-----|
-| App shows **“Install Now?”** after first open | The automatic install prompt was cancelled or failed. Click **Check Again** and approve the password dialog, or click **Install Now?**. |
+| App shows **“Install Now?”** after first open | The automatic install prompt was cancelled or failed. Click **Install Now?** and approve the password dialog. **Check Again** only re-checks the driver; it does not start the install. |
 | App shows **“Restart your Mac”** | Click **Restart Mac** — a new kext only loads after a restart. |
 | Wheel lights do not turn on | Unplug and re-plug the wheel's USB cable, wait 3 seconds, check the **Logs** tab for `started` / `sending GIP startup`. |
 | Wheel not found after login | Make sure the wheel is plugged in; the app retries automatically while the wheel is disconnected. If it still does not appear after a restart or re-plug, install the [boot helper](#boot-helper-recommended); it sets USB configuration 1 and reloads the driver. |

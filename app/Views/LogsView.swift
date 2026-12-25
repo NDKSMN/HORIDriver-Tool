@@ -119,6 +119,10 @@ struct LogsView: View {
                                     autoScrolling = false
                                 }
                             }
+                        } else if value.y <= viewportHeight + 4 {
+                            // The log now fits on screen: follow the tail again
+                            // and hide "Jump to latest" (same as the web UI).
+                            followTail = true
                         }
                     } else if !autoScrolling {
                         // Same text: the sentinel moved because the user

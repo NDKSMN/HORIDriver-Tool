@@ -305,25 +305,15 @@ enum DriverInstall {
 
         let shellCommand = "/bin/bash " + shellQuote(scriptPath) + " 2>&1"
         let appleScript = "do shell script \(UpdateChecker.appleScriptLiteral(shellCommand)) with administrator privileges"
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        p.arguments = ["-e", appleScript]
-        let pipe = Pipe()
-        p.standardOutput = pipe
-        p.standardError = pipe
-        do {
-            try p.run()
-        } catch {
-            return "could not run installer: \(error.localizedDescription)"
-        }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
-        let out = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        if p.terminationStatus == 0 {
+        // Same 300 s timeout as the update installer: an ignored password
+        // prompt must not leave the UI in "Installing the driver…" forever.
+        let result = UpdateChecker.runAppleScriptProcess(appleScript, timeout: 300)
+        let out = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
+        if result.status == 0 {
             AppLog.log("Installer output: \(out.isEmpty ? "(none)" : out.replacingOccurrences(of: "\n", with: " | "))")
             return nil
         }
-        if out.isEmpty { return "installer exited with code \(p.terminationStatus)" }
+        if out.isEmpty { return result.status == -1 ? "installer timed out after 300 seconds" : "installer exited with code \(result.status)" }
         return out
     }
 }
