@@ -48,6 +48,44 @@ fi
 /usr/bin/install -o root -g wheel -m 755 "$HERE/helper/wheel_config" "$CONFIG" || exit 1
 /usr/bin/install -o root -g wheel -m 644 "$HERE/daemon/com.local.horigipwheel.plist" "$PLIST" || exit 1
 
+# wheel_config may link a non-system library such as Homebrew libusb.  A root
+# daemon must never load a library from a user-writable folder: copy each
+# non-system dependency into the root-owned folder and point wheel_config at
+# the copy with @loader_path.
+while IFS= read -r dep; do
+    case "$dep" in
+        /usr/lib/*|/System/Library/*|@loader_path/*) continue ;;
+    esac
+    if [ ! -f "$dep" ]; then
+        echo "missing library for wheel_config: $dep" >&2
+        exit 1
+    fi
+    base="$(basename "$dep")"
+    lib="$DIR/$base"
+    /usr/bin/install -o root -g wheel -m 755 "$dep" "$lib" || exit 1
+    /usr/bin/install_name_tool -change "$dep" "@loader_path/$base" "$CONFIG" || exit 1
+    /usr/bin/install_name_tool -id "@loader_path/$base" "$lib" || exit 1
+    /usr/bin/codesign --force --sign - "$lib" >/dev/null 2>&1 || true
+    # The copied library itself may only depend on system libraries.
+    while IFS= read -r sub; do
+        case "$sub" in
+            /usr/lib/*|/System/Library/*|@loader_path/*) ;;
+            *) echo "library $lib depends on non-system library $sub; not starting the helper" >&2; exit 1 ;;
+        esac
+    done < <(/usr/bin/otool -L "$lib" | /usr/bin/awk 'NR > 1 { print $1 }')
+done < <(/usr/bin/otool -L "$CONFIG" | /usr/bin/awk 'NR > 1 { print $1 }')
+# install_name_tool invalidates the code signature: sign the copy again.
+/usr/bin/codesign --force --sign - "$CONFIG" >/dev/null 2>&1 || true
+/bin/chmod 755 "$CONFIG"
+# Final check: wheel_config must only load system libraries or files that sit
+# next to it in the root-owned folder.
+while IFS= read -r dep; do
+    case "$dep" in
+        /usr/lib/*|/System/Library/*|@loader_path/*) ;;
+        *) echo "wheel_config still depends on user-writable library $dep; not starting the helper" >&2; exit 1 ;;
+    esac
+done < <(/usr/bin/otool -L "$CONFIG" | /usr/bin/awk 'NR > 1 { print $1 }')
+
 # Check again after the copy.
 OWNER="$(/usr/bin/stat -f '%u:%g:%Sp' "$DIR" 2>/dev/null)"
 if [ -L "$DIR" ] || [ "$OWNER" != "0:0:drwxr-xr-x" ]; then

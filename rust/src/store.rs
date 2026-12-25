@@ -163,12 +163,25 @@ pub fn setup_log() {
     }
 }
 
+/// Keep a log message on one line and replace the user's home path with `~`,
+/// so shared logs do not expose the user name and feed/device text cannot
+/// forge extra log lines.
+fn log_safe(message: &str) -> String {
+    let home = home_dir().to_string_lossy().into_owned();
+    let text = if home.len() > 1 && message.contains(&home) {
+        message.replace(&home, "~")
+    } else {
+        message.to_string()
+    };
+    text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect()
+}
+
 pub fn log_message(message: &str, source: &str) {
     if LOG_QUIET.load(Ordering::Relaxed) {
         return;
     }
     let _guard = LOG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let line = format!("[{}] [{}] {}\n", timestamp(), source, message);
+    let line = format!("[{}] [{}] {}\n", timestamp(), source, log_safe(message));
     if !logs_dir().exists() {
         let _ = fs::create_dir_all(logs_dir());
     }

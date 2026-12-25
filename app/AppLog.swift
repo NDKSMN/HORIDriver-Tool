@@ -34,10 +34,21 @@ enum AppLog {
         }
     }
 
+    /// Keep a log message on one line and replace the user's home path with
+    /// `~`, so shared logs do not expose the user name and feed/device text
+    /// cannot forge extra log lines.
+    static func logSafe(_ message: String) -> String {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let text = (home.count > 1 && message.contains(home))
+            ? message.replacingOccurrences(of: home, with: "~")
+            : message
+        return text.components(separatedBy: .controlCharacters).joined(separator: " ")
+    }
+
     static func log(_ message: String, source: String = "app") {
         if quiet { return }
         queue.sync {
-            let line = "[\(formatter.string(from: Date()))] [\(source)] \(message)\n"
+            let line = "[\(formatter.string(from: Date()))] [\(source)] \(Self.logSafe(message))\n"
             guard let data = line.data(using: .utf8) else { return }
             if !FileManager.default.fileExists(atPath: logsDirectory.path) {
                 try? FileManager.default.createDirectory(at: logsDirectory, withIntermediateDirectories: true)

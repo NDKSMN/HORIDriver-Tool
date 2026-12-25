@@ -15,7 +15,7 @@ mod update;
 use std::process::exit;
 
 fn main() {
-    let args: Vec<String> = std::env::args().collect();
+    let args: Vec<String> = std::env::args_os().map(|a| a.to_string_lossy().into_owned()).collect();
 
     if args.iter().any(|a| a == "--help" || a == "-h") {
         print_usage();

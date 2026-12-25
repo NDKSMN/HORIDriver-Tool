@@ -329,6 +329,8 @@ test("version normalize and numeric compare") {
     expect(UpdateChecker.normalize(" v1.0.1 ") == "1.0.1", "normalize strips v and spaces")
     expect(UpdateChecker.normalize("V2.0") == "2.0", "normalize is case-insensitive")
     expect(UpdateChecker.normalize("1.2.3") == "1.2.3", "plain version")
+    expect(UpdateChecker.normalize("1.2\n.3") == "1.2.3", "normalize drops control characters")
+    expect(UpdateChecker.normalize("v1.2.3\r\n") == "1.2.3", "normalize drops trailing CR/LF")
     let ordered = ["0.9.9", "1.0.0", "1.0.1", "1.2", "1.9.0", "1.10.0", "2.0"]
     for i in 0..<(ordered.count - 1) {
         expect(UpdateChecker.compareVersions(ordered[i], ordered[i + 1]) < 0, "\(ordered[i]) < \(ordered[i + 1])")
@@ -435,6 +437,16 @@ test("release feed strips a BOM and prefers the exact SwiftUI asset name") {
     expect(r?.version == "1.0.2", "BOM feed version")
     expect(r?.assetName == "HORIDriverTool-1.0.2.zip", "exact release zip wins over a look-alike listed first")
     expect(r?.assetURL?.absoluteString == "https://example.com/real.zip", "exact asset URL")
+
+    let rc: [String: Any] = [
+        "tag_name": "v1.0.2-RC1",
+        "assets": [
+            ["name": "HORIDriverTool-1.0.2-rc1-extra.zip", "browser_download_url": "https://example.com/decoy2.zip"],
+            ["name": "HORIDriverTool-1.0.2-rc1.zip", "browser_download_url": "https://example.com/real2.zip"],
+        ],
+    ]
+    let rcRelease = (try? JSONSerialization.data(withJSONObject: rc)).flatMap { UpdateChecker.parseRelease($0) }
+    expect(rcRelease?.assetName == "HORIDriverTool-1.0.2-rc1.zip", "uppercase prerelease tag still finds the exact asset")
 }
 
 // MARK: - Digest and install script
@@ -703,6 +715,13 @@ test("app log writes to the support dir and reads bounded tails") {
     expect(AppLog.readTail(maxBytes: 12).count == 12, "small tail is bounded")
     expect(AppLog.readTail(maxBytes: 0) == "", "zero tail is empty")
     expect(AppLog.readTail(maxBytes: -5) == "", "negative tail is empty")
+
+    let home = FileManager.default.homeDirectoryForCurrentUser.path
+    AppLog.log("first line\nsecond line " + home + "/secret", source: "test")
+    let safeTail = AppLog.readTail(maxBytes: 100_000)
+    expect(!safeTail.contains("first line\nsecond line"), "newlines in log text are flattened")
+    expect(!safeTail.contains(home + "/secret"), "home path is removed from log text")
+    expect(safeTail.contains("~/secret"), "home path becomes ~ in log text")
 }
 
 test("update state round-trips with the same keys as Rust") {
