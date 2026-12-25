@@ -667,8 +667,24 @@ final class AppModel: NSObject, ObservableObject {
             let p = Process()
             p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
             p.arguments = ["-e", script]
-            try? p.run()
+            let pipe = Pipe()
+            p.standardOutput = pipe
+            p.standardError = pipe
+            do {
+                try p.run()
+            } catch {
+                AppLog.log("Restart failed to start: \(error.localizedDescription)")
+                return
+            }
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
             p.waitUntilExit()
+            let out = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            let status = p.terminationStatus
+            if status == 0 {
+                AppLog.log("Restart requested (status 0)")
+            } else {
+                AppLog.log("Restart prompt cancelled or failed (status \(status)): \(out.isEmpty ? "(none)" : out)")
+            }
         }
     }
 }

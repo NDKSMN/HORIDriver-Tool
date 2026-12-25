@@ -348,7 +348,8 @@ exit 0
 
     let shell_command = format!("/bin/bash {} 2>&1", shell_quote(&script_path.to_string_lossy()));
     let apple_script = format!("do shell script {} with administrator privileges", apple_script_literal(&shell_command));
-    let result = store::run_osascript(&apple_script);
+    // Timeout so an ignored password prompt can never block the worker forever.
+    let result = crate::update::run_osascript_timeout(&apple_script, 300);
     let _ = std::fs::remove_file(&script_path);
     let out = result.1.trim().to_string();
     if result.0 == 0 {

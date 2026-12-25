@@ -191,16 +191,25 @@ enum UpdateChecker {
         request.setValue("HORIDriverTool/\(currentVersion)", forHTTPHeaderField: "User-Agent")
 
         let semaphore = DispatchSemaphore(value: 0)
+        let lock = NSLock()
         var result: ReleaseInfo?
         let task = URLSession.shared.dataTask(with: request) { data, response, _ in
             defer { semaphore.signal() }
             guard let data = data,
                   let http = response as? HTTPURLResponse,
                   (200..<300).contains(http.statusCode) else { return }
-            result = parseRelease(data)
+            let parsed = parseRelease(data)
+            lock.lock()
+            result = parsed
+            lock.unlock()
         }
         task.resume()
-        _ = semaphore.wait(timeout: .now() + 25)
+        if semaphore.wait(timeout: .now() + 25) == .timedOut {
+            task.cancel()
+            return nil
+        }
+        lock.lock()
+        defer { lock.unlock() }
         return result
     }
 
@@ -245,31 +254,47 @@ enum UpdateChecker {
             }
         } else {
             let semaphore = DispatchSemaphore(value: 0)
+            let lock = NSLock()
             var downloadError: String?
+            func fail(_ message: String) {
+                lock.lock()
+                downloadError = message
+                lock.unlock()
+            }
             let task = URLSession.shared.downloadTask(with: assetURL) { tempURL, response, error in
                 defer { semaphore.signal() }
                 if let error = error {
-                    downloadError = error.localizedDescription
+                    fail(error.localizedDescription)
                     return
                 }
                 guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-                    downloadError = "server returned \((response as? HTTPURLResponse)?.statusCode ?? 0)"
+                    fail("server returned \((response as? HTTPURLResponse)?.statusCode ?? 0)")
                     return
                 }
                 guard let tempURL = tempURL else {
-                    downloadError = "no downloaded file"
+                    fail("no downloaded file")
                     return
                 }
                 do {
                     try? FileManager.default.removeItem(at: zipURL)
                     try FileManager.default.moveItem(at: tempURL, to: zipURL)
                 } catch {
-                    downloadError = "cannot store update zip: \(error.localizedDescription)"
+                    fail("cannot store update zip: \(error.localizedDescription)")
                 }
             }
             task.resume()
-            _ = semaphore.wait(timeout: .now() + 600)
-            if let error = downloadError { return "download failed: \(error)" }
+            if semaphore.wait(timeout: .now() + 600) == .timedOut {
+                task.cancel()
+                return "download failed: timed out"
+            }
+            lock.lock()
+            let error = downloadError
+            lock.unlock()
+            if let error = error { return "download failed: \(error)" }
+            // Never unpack a missing or partial zip after a failed download.
+            guard FileManager.default.fileExists(atPath: zipURL.path) else {
+                return "download failed: no file"
+            }
         }
 
         let unzip = Process()
@@ -370,6 +395,9 @@ enum UpdateChecker {
 
     static func stagedVersion() -> String? {
         guard FileManager.default.fileExists(atPath: stagedAppURL.path) else { return nil }
+        // A staging folder without its recorded digest is not a valid staged
+        // update: do not try to install it, download it again instead.
+        guard stagedDigest() != nil else { return nil }
         guard let raw = try? String(contentsOf: stagedVersionURL, encoding: .utf8) else { return nil }
         let version = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         return version.isEmpty ? nil : version
@@ -506,7 +534,7 @@ enum UpdateChecker {
     /// Run osascript with a timeout so an ignored password prompt can never
     /// block the worker forever.  Returns (status, output); status -1 means
     /// launch failure or timeout.
-    private static func runAppleScriptProcess(_ script: String, timeout: TimeInterval) -> (status: Int32, output: String) {
+    static func runAppleScriptProcess(_ script: String, timeout: TimeInterval) -> (status: Int32, output: String) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
         process.arguments = ["-e", script]
@@ -519,13 +547,18 @@ enum UpdateChecker {
             return (-1, "could not run osascript: \(error.localizedDescription)")
         }
         let semaphore = DispatchSemaphore(value: 0)
+        let lock = NSLock()
         var output = ""
         var status: Int32 = -1
         DispatchQueue.global(qos: .userInitiated).async {
             let data = pipe.fileHandleForReading.readDataToEndOfFile()
             process.waitUntilExit()
-            output = String(decoding: data, as: UTF8.self)
-            status = process.terminationStatus
+            let text = String(decoding: data, as: UTF8.self)
+            let code = process.terminationStatus
+            lock.lock()
+            output = text
+            status = code
+            lock.unlock()
             semaphore.signal()
         }
         if semaphore.wait(timeout: .now() + timeout) == .timedOut {
@@ -536,6 +569,8 @@ enum UpdateChecker {
             }
             return (-1, "timed out after \(Int(timeout)) seconds")
         }
+        lock.lock()
+        defer { lock.unlock() }
         return (status, output)
     }
 
