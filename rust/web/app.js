@@ -87,6 +87,9 @@ const S = {
   version: '',
 };
 let lastPushedTab = null;
+let pendingTab = null;
+let pendingTabAt = 0;
+let dismissedAlert = null;
 let lastShell = '';
 let lastFlags = '';
 let dragging = false;
@@ -490,7 +493,11 @@ function setSlider(id, pillId, value, fmt, force) {
   if (el) {
     const min = Number(el.min), max = Number(el.max);
     const v = clamp(Number(value), min, max);
-    if (force || document.activeElement !== el) {
+    // A forced sync (config push) never moves the thumb while the user is
+    // dragging; the push applied after the drag ends sets the settled value.
+    if (force) {
+      if (!dragging && Number(el.value) !== v) el.value = String(v);
+    } else if (document.activeElement !== el) {
       if (Number(el.value) !== v) el.value = String(v);
     }
     el.style.setProperty('--p', (((Number(el.value) - min) / (max - min)) * 100).toFixed(2) + '%');
@@ -715,7 +722,16 @@ function updateLogs() {
   }
 }
 function updateAlert(msg) {
-  if (typeof msg !== 'undefined') S.alert = msg;
+  if (typeof msg !== 'undefined') {
+    if (msg === null || msg === undefined || msg === '') {
+      // Rust confirmed there is no alert: a later alert with the same text
+      // must show again.
+      dismissedAlert = null;
+      S.alert = null;
+    } else if (msg !== dismissedAlert) {
+      S.alert = msg;
+    }
+  }
   const a = document.getElementById('alert');
   const m = document.getElementById('alertMsg');
   if (!a) return;
@@ -732,19 +748,30 @@ function updateAlert(msg) {
   }
 }
 
+// Close the alert at once; a push that was already in flight with the same
+// text must not pop it open again before Rust confirms the dismissal.
+function dismissAlert() {
+  if (!S.alert) return;
+  dismissedAlert = S.alert;
+  S.alert = null;
+  const a = document.getElementById('alert');
+  if (a) a.hidden = true;
+  send({ cmd: 'dismissAlert' });
+}
+
 function render() {
   const root = document.getElementById('root');
   if (!root) return;
   const ready = S.setup && S.setup.kind === 'ready';
   root.innerHTML = ready ? mainView() : setupView();
   if (ready && S.tab === 'logs') {
-    followTail = true;
+    // Keep the reading position: only scroll when follow-tail is on.
     toggleJump();
     const logs = typeof S.logs === 'string' ? S.logs : '';
     const pre = document.getElementById('logText');
     if (pre) pre.textContent = logs.length ? logs : 'Loading logs…';
     setText('logLines', (logs ? logs.split('\n').length : 0) + ' lines');
-    requestAnimationFrame(scrollLogBottom);
+    if (followTail) requestAnimationFrame(scrollLogBottom);
   }
   syncAllUi();
   updateLive();
@@ -770,10 +797,21 @@ function applyPush(p, force) {
     return;
   }
   // Take the tab from Rust only when Rust changed it. A push that was in
-  // flight while the user clicked a tab must not flip the view back.
-  if (p.tab && (lastPushedTab === null || p.tab !== lastPushedTab)) {
-    S.tab = p.tab;
-    lastPushedTab = p.tab;
+  // flight while the user clicked a tab must not flip the view back: while a
+  // click waits for Rust's answer, only that answer may change the tab.
+  if (p.tab) {
+    if (pendingTab && Date.now() - pendingTabAt > 1500) pendingTab = null;
+    if (pendingTab) {
+      if (p.tab === pendingTab) {
+        pendingTab = null;
+        lastPushedTab = p.tab;
+      }
+    } else if (lastPushedTab === null || p.tab !== lastPushedTab) {
+      const prevTab = S.tab;
+      S.tab = p.tab;
+      lastPushedTab = p.tab;
+      if (p.tab === 'logs' && prevTab !== 'logs') followTail = true;
+    }
   }
   const flags = JSON.stringify([!!p.hasUnsaved, !!p.savedFlash, !!p.copyFlash]);
   const nextSetup = p.setup || { kind: 'checking' };
@@ -788,7 +826,6 @@ function applyPush(p, force) {
     S.hasUnsaved = !!p.hasUnsaved;
     S.savedFlash = !!p.savedFlash;
     S.copyFlash = !!p.copyFlash;
-    S.alert = p.alert || null;
     render();
   } else if (flags !== lastFlags) {
     // Only the top bar changed (unsaved dot, saved/copied flash): update it
@@ -829,10 +866,17 @@ window.addEventListener('pointerup', onDragEnd);
 window.addEventListener('pointercancel', onDragEnd);
 
 document.addEventListener('keydown', function (e) {
-  if (e.key === 'Escape' && S.alert) {
-    updateAlert(null);
-    send({ cmd: 'dismissAlert' });
-    return;
+  if (S.alert) {
+    if (e.key === 'Escape') { dismissAlert(); return; }
+    if (e.key === 'Tab') {
+      // Keep keyboard focus inside the alert dialog.
+      e.preventDefault();
+      const ok = document.getElementById('alertOk');
+      if (ok) ok.focus();
+      return;
+    }
+    // Plain keys (Enter / Space on the OK button) stay in the dialog.
+    if (!e.metaKey && !e.ctrlKey && !e.altKey) return;
   }
   if (!e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
   const k = String(e.key || '').toLowerCase();
@@ -856,6 +900,8 @@ document.addEventListener('click', function (e) {
     const tab = tabBtn.dataset.tab;
     if (S.tab !== tab) {
       S.tab = tab;
+      pendingTab = tab;
+      pendingTabAt = Date.now();
       if (tab === 'logs') followTail = true;
       render();
       lastShell = shellSig();
@@ -890,7 +936,7 @@ document.addEventListener('click', function (e) {
     case 'checkAgain': send({ cmd: 'checkAgain' }); break;
     case 'continueBtn': send({ cmd: 'continue' }); break;
     case 'restartMac': send({ cmd: 'restartMac' }); break;
-    case 'alertOk': updateAlert(null); send({ cmd: 'dismissAlert' }); break;
+    case 'alertOk': dismissAlert(); break;
   }
 });
 

@@ -32,7 +32,12 @@ pub fn support_dir() -> PathBuf {
 }
 
 pub fn logs_dir() -> PathBuf {
-    home_dir().join("Library/Logs")
+    // Tests with an isolated support dir keep their log there too, so a test
+    // run can never touch (or rotate) the real user log.
+    match env_override("HORIDRIVER_SUPPORT_DIR") {
+        Some(o) => PathBuf::from(o).join("Logs"),
+        None => home_dir().join("Library/Logs"),
+    }
 }
 
 pub fn log_file() -> PathBuf {
@@ -153,10 +158,7 @@ pub fn setup_log() {
             let tail = read_log_tail(400_000);
             // Replace the log atomically: a concurrent reader sees the old or
             // the new file, never a half-emptied one (like Swift's atomic write).
-            let tmp = logs_dir().join(format!(".app.log.{}.tmp", std::process::id()));
-            if fs::write(&tmp, &tail).is_ok() && fs::rename(&tmp, &file).is_err() {
-                let _ = fs::remove_file(&tmp);
-            }
+            let _ = write_atomic(&file, tail.as_bytes());
         }
     }
 }
@@ -226,9 +228,7 @@ pub fn save_config(config: &HoriConfig) -> bool {
         let dir = support_dir();
         fs::create_dir_all(&dir)?;
         let json = serde_json::to_string_pretty(config).unwrap_or_default();
-        let tmp = dir.join("config.json.tmp");
-        fs::write(&tmp, json.as_bytes())?;
-        fs::rename(&tmp, config_file())?;
+        write_atomic(&config_file(), json.as_bytes())?;
         Ok(())
     })();
     match result {
@@ -339,6 +339,31 @@ pub fn shell_quote(s: &str) -> String {
 /// Escape text for use inside an AppleScript double-quoted string literal.
 pub fn apple_script_literal(text: &str) -> String {
     format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+/// Write `data` to `path` through a fresh sibling temp file created with
+/// O_EXCL (a pre-made symlink at a temp name cannot redirect the write), then
+/// rename it into place.  The final file gets owner-only (0600) permissions.
+pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file".into());
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let tmp = dir.join(format!(".{}.{}.{}.tmp", name, std::process::id(), nanos));
+    let mut f = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
+    let written = f.write_all(data).and_then(|_| f.sync_all());
+    drop(f);
+    if let Err(e) = written {
+        let _ = fs::remove_file(&tmp);
+        return Err(e);
+    }
+    if let Err(e) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e);
+    }
+    Ok(())
 }
 
 /// Write a temporary root shell script with owner-only permissions.
@@ -454,5 +479,31 @@ mod tests {
         assert!(write_private_script("echo evil\n", &p).is_err());
         assert_eq!(fs::read_to_string(&p).unwrap(), "echo hi\n");
         let _ = fs::remove_file(&p);
+    }
+
+    #[test]
+    fn atomic_write_replaces_links_and_leaves_no_temp_files() {
+        let dir = scratch("atomic_dir");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let dest = dir.join("config.json");
+        let victim = dir.join("victim.txt");
+        fs::write(&victim, b"keep").unwrap();
+        // A symlink at the destination is replaced, not followed.
+        std::os::unix::fs::symlink(&victim, &dest).unwrap();
+        assert!(write_atomic(&dest, b"{\"a\":1}").is_ok());
+        assert_eq!(fs::read(&victim).unwrap(), b"keep");
+        assert!(!fs::symlink_metadata(&dest).unwrap().file_type().is_symlink());
+        assert_eq!(fs::read(&dest).unwrap(), b"{\"a\":1}");
+        // Writing again over a regular file works and leaves no temp files.
+        assert!(write_atomic(&dest, b"second").is_ok());
+        assert_eq!(fs::read(&dest).unwrap(), b"second");
+        let leftovers = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .count();
+        assert_eq!(leftovers, 0);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

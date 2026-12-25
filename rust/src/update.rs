@@ -93,9 +93,7 @@ pub fn save_state(state: &UpdateState) {
     let result = (|| -> std::io::Result<()> {
         fs::create_dir_all(store::support_dir())?;
         let json = serde_json::to_string_pretty(state).unwrap_or_default();
-        let tmp = store::support_dir().join("update_state.json.tmp");
-        fs::write(&tmp, json.as_bytes())?;
-        fs::rename(&tmp, store::update_state_file())?;
+        store::write_atomic(&store::update_state_file(), json.as_bytes())?;
         Ok(())
     })();
     if let Err(e) = result {
