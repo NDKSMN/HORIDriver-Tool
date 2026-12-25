@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security vulnerability — private report
+    url: https://github.com/NDKSMN/HORIGIPWeelMacDriver/security/advisories/new
+    about: Do not post security bugs in public issues or Discord. Report them privately through GitHub; see SECURITY.md.
+  - name: Discord community — wheel tests and help
+    url: https://discord.gg/EqMHG4t8X2
+    about: Questions, wheel compatibility reports, and community help.

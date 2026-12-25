@@ -12,6 +12,7 @@
   [![App](https://img.shields.io/github/v/release/NDKSMN/HORIGIPWeelMacDriver?label=app&style=flat-square&color=E5322D)](https://github.com/NDKSMN/HORIGIPWeelMacDriver/releases/latest)
   [![Driver](https://img.shields.io/github/v/release/NDKSMN/HORIGIPWeelMacDriver?label=driver&style=flat-square&color=1f6feb)](#how-it-works)
   [![License](https://img.shields.io/badge/license-GPL--2.0-2da44e?style=flat-square)](LICENSE)
+  [![Security policy](https://img.shields.io/badge/security-policy-2da44e?style=flat-square&logo=github&logoColor=white)](SECURITY.md)
   [![Release](https://img.shields.io/github/v/release/NDKSMN/HORIGIPWeelMacDriver?style=flat-square&color=2da44e)](https://github.com/NDKSMN/HORIGIPWeelMacDriver/releases/latest)
   [![Discord](https://img.shields.io/badge/Discord-join%20the%20server-5865F2?style=flat-square&logo=discord&logoColor=white)](https://discord.gg/EqMHG4t8X2)
   [![Pull Requests](https://img.shields.io/badge/PRs-welcome-8a63d2?style=flat-square)](#contributing)
@@ -26,6 +27,7 @@
     <a href="#building-from-source"><kbd>Build</kbd></a> ·
     <a href="#troubleshooting"><kbd>Troubleshooting</kbd></a> ·
     <a href="#contributing"><kbd>Contributing</kbd></a> ·
+    <a href="#security"><kbd>Security</kbd></a> ·
     <a href="#community"><kbd>Community</kbd></a>
   </p>
 </div>
@@ -55,7 +57,7 @@ Questions, test results, bug reports and team applications have a home on the **
 - **Testers wanted!** Tried the driver with another wheel? Post your results in the feedback forum.
 - **Need help?** Ask in general.
 - **Want to join the team?** Open a **Team Application** ticket in the tickets channel (code, docs, testing or design).
-- **Found a bug?** Report it in the feedback forum or open a [GitHub issue](https://github.com/NDKSMN/HORIGIPWeelMacDriver/issues). Do not post serious security bugs in public — open a private ticket in the tickets channel on Discord.
+- **Found a bug?** Report it in the feedback forum or open a [GitHub issue](https://github.com/NDKSMN/HORIGIPWeelMacDriver/issues). For a security problem, do not post details in public — use [GitHub private vulnerability reporting](https://github.com/NDKSMN/HORIGIPWeelMacDriver/security/advisories/new); see [`SECURITY.md`](SECURITY.md).
 
 ---
 
@@ -375,6 +377,9 @@ Useful commands:
 # Run the SwiftUI edition logic self-tests (no GUI, driver or network needed)
 bash app/tests/run_tests.sh
 
+# Run the Rust edition tests (models, config, updater and driver rules)
+(cd rust && cargo test)
+
 # Regenerate the transparent black-wheel icon (PNG + ICNS + docs/icon-1024.png)
 bash app/make_icons.sh
 
@@ -388,6 +393,10 @@ kmutil showloaded | grep HORIGIPWheel
 
 ```text
 HORIGIPWeelMacDriver/
+├── .github/
+│   ├── ISSUE_TEMPLATE/config.yml    # Private security report + Discord links
+│   ├── PULL_REQUEST_TEMPLATE.md     # PR checks for both editions and docs
+│   └── dependabot.yml               # Weekly Cargo dependency PRs (Rust edition)
 ├── app/
 │   ├── App.swift               # Window, sidebar, setup flow
 │   ├── AppModel.swift          # State machine, polling, save/install logic
@@ -427,6 +436,8 @@ HORIGIPWeelMacDriver/
 │   └── make_dmg.sh             # Rust DMG + updater zip builder
 ├── dist/                       # Built DMG and zip files (not in git)
 ├── docs/                       # Icon, banner and screenshots
+├── CONTRIBUTING.md             # PR rules and edition / docs parity checks
+├── SECURITY.md                 # Security policy, scope and private reporting
 ├── LICENSE                     # GNU General Public License v2.0
 ├── README.md
 └── .gitignore
@@ -483,16 +494,24 @@ Only the HORI Racing Wheel Overdrive has been tested so far. It might work on ot
 
 ## Contributing
 
-Pull requests are welcome — clean code, small focused changes, no unrelated rewrites.
+Pull requests are welcome — clean code, small focused changes, no unrelated rewrites. See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the full rules.
 
-1. Fork the repo and create a branch (`git checkout -b feat/my-change`).
-2. Build both targets (`bash driver/build.sh` and `bash app/build.sh`).
-3. Test with the wheel or `--demo` mode, and include logs/screenshots in the PR if useful.
-4. Open a pull request describing **why** the change exists and what you tested.
+1. Fork the repo and create a branch (`git checkout -b feat/my-change`). `main` is protected: **every fix goes through a pull request**, and direct pushes are blocked.
+2. Make the fix in both editions when they share the behavior, UI text, protocol, config or data (`app/` for SwiftUI and `rust/` for Rust), and update `README.md`, `SECURITY.md` and other repo data to match. If only one edition changed, say why in the PR.
+3. Run both test suites: `bash app/tests/run_tests.sh` and `(cd rust && cargo test)`. Build both editions (see [Building from source](#building-from-source)), then test with the wheel or `--demo` mode. Include logs/screenshots in the PR if useful.
+4. Open a pull request describing **why** the change exists and what you tested; the PR template lists the checks.
 
-Found a bug? Report it in the feedback forum on the [Discord server](https://discord.gg/EqMHG4t8X2) or open an [issue](https://github.com/NDKSMN/HORIGIPWeelMacDriver/issues) with the output of **Copy Logs** from the app.
+Found a bug? Report it in the feedback forum on the [Discord server](https://discord.gg/EqMHG4t8X2) or open an [issue](https://github.com/NDKSMN/HORIGIPWeelMacDriver/issues) with the output of **Copy Logs** from the app. Do not report security bugs in public — follow [`SECURITY.md`](SECURITY.md).
 
 **Testers and team members wanted:** if you own another wheel and want to help test, post the wheel model, USB ID and your results in the [Discord server](https://discord.gg/EqMHG4t8X2) (feedback forum) or open an [issue](https://github.com/NDKSMN/HORIGIPWeelMacDriver/issues). See [Wheel compatibility and testing](#wheel-compatibility-and-testing).
+
+---
+
+## Security
+
+Found a security problem? **Do not open a public issue or post it on Discord.** Use [GitHub private vulnerability reporting](https://github.com/NDKSMN/HORIGIPWeelMacDriver/security/advisories/new).
+
+The full [security policy](SECURITY.md) lists supported versions, the parts in scope (kext, boot helper, SwiftUI and Rust apps, updater), what to include in a report, response times, safe harbor, and the known security model of the ad-hoc-signed apps and updater.
 
 ---
 
