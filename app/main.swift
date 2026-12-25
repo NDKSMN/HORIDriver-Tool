@@ -50,7 +50,9 @@ if arguments.contains("--background-agent") {
         print("could not read release feed")
         exit(1)
     }
-    if let error = UpdateChecker.downloadAndStage(release) {
+    // A kext-only update reuses an app whose version equals the running one.
+    let sameApp = UpdateChecker.compareVersions(release.version, UpdateChecker.currentVersion) == 0
+    if let error = UpdateChecker.downloadAndStage(release, allowSameAsCurrent: sameApp) {
         print("stage failed: \(error)")
         exit(1)
     }

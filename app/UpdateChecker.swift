@@ -321,7 +321,10 @@ enum UpdateChecker {
         if let edition = plist["HORIEdition"] as? String, edition != "swiftui" {
             return "the downloaded update is the \(edition) edition, not the SwiftUI edition"
         }
-        guard isNewer(stagedVersion, than: currentVersion) || allowSameAsCurrent else {
+        // Same-version staging is only for a kext-only update; a release older
+        // than the running app is never staged (it would be a downgrade).
+        let sameAsCurrent = compareVersions(stagedVersion, currentVersion) == 0
+        guard isNewer(stagedVersion, than: currentVersion) || (allowSameAsCurrent && sameAsCurrent) else {
             return "the downloaded app version \(stagedVersion) is not newer than \(currentVersion)"
         }
         let kextInfoPath = stagedAppURL.appendingPathComponent("Contents/Resources/HORIGIPWheel.kext/Contents/Info.plist").path
@@ -673,7 +676,7 @@ enum UpdateAgent {
             UpdateChecker.clearStaging()
             state.stagedVersion = nil
             UpdateChecker.saveState(state)
-            if let error = UpdateChecker.downloadAndStage(release, allowSameAsCurrent: !appNeeds) {
+            if let error = UpdateChecker.downloadAndStage(release, allowSameAsCurrent: UpdateChecker.compareVersions(release.version, UpdateChecker.currentVersion) == 0) {
                 AppLog.log("Update \(release.version) download failed: \(error)", source: "agent")
                 return
             }
