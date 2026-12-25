@@ -59,14 +59,13 @@ pub fn now_unix() -> f64 {
 }
 
 fn timestamp() -> String {
+    // One clock read so seconds and milliseconds always match.
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    let secs = now.as_secs() as libc::time_t;
+    let ms = now.subsec_millis();
     unsafe {
-        let now = libc::time(std::ptr::null_mut());
         let mut tm: libc::tm = std::mem::zeroed();
-        libc::localtime_r(&now, &mut tm);
-        let ms = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.subsec_millis())
-            .unwrap_or(0);
+        libc::localtime_r(&secs, &mut tm);
         format!(
             "{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:03}",
             tm.tm_year + 1900,
@@ -100,8 +99,23 @@ pub fn iso8601_utc(unix: f64) -> String {
 
 pub fn parse_iso8601(s: &str) -> Option<f64> {
     let s = s.trim();
-    if s.len() < 20 || !s.ends_with('Z') {
+    // Validate the fixed layout on bytes first: slicing a &str below is only
+    // safe when every byte in 0..20 is ASCII.  A corrupt state file with a
+    // non-ASCII byte used to panic here (and crash-loop the background agent).
+    let b = s.as_bytes();
+    if b.len() != 20 || b[19] != b'Z' {
         return None;
+    }
+    for (i, c) in b.iter().take(19).enumerate() {
+        let ok = match i {
+            4 | 7 => *c == b'-',
+            10 => *c == b'T',
+            13 | 16 => *c == b':',
+            _ => c.is_ascii_digit(),
+        };
+        if !ok {
+            return None;
+        }
     }
     let year: i32 = s[0..4].parse().ok()?;
     let month: i32 = s[5..7].parse().ok()?;
@@ -109,6 +123,9 @@ pub fn parse_iso8601(s: &str) -> Option<f64> {
     let hour: i32 = s[11..13].parse().ok()?;
     let minute: i32 = s[14..16].parse().ok()?;
     let second: i32 = s[17..19].parse().ok()?;
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || minute > 59 || second > 59 {
+        return None;
+    }
     unsafe {
         let mut tm: libc::tm = std::mem::zeroed();
         tm.tm_year = year - 1900;
@@ -172,16 +189,29 @@ pub fn agent_log(message: &str) {
 }
 
 pub fn read_log_tail(max_bytes: usize) -> String {
-    match fs::read(log_file()) {
-        Ok(data) => {
-            if data.len() <= max_bytes {
-                String::from_utf8_lossy(&data).into_owned()
-            } else {
-                String::from_utf8_lossy(&data[data.len() - max_bytes..]).into_owned()
-            }
-        }
-        Err(_) => String::new(),
+    read_tail(&log_file(), max_bytes)
+}
+
+/// Read only the last `max_bytes` of a file (never loads the whole log).
+fn read_tail(path: &Path, max_bytes: usize) -> String {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = match fs::File::open(path) {
+        Ok(f) => f,
+        Err(_) => return String::new(),
+    };
+    let len = match file.metadata() {
+        Ok(m) => m.len(),
+        Err(_) => return String::new(),
+    };
+    let start = len.saturating_sub(max_bytes as u64);
+    if start > 0 && file.seek(SeekFrom::Start(start)).is_err() {
+        return String::new();
     }
+    let mut data = Vec::new();
+    if file.take(max_bytes as u64).read_to_end(&mut data).is_err() {
+        return String::new();
+    }
+    String::from_utf8_lossy(&data).into_owned()
 }
 
 // MARK: - Saved settings (config.json)
@@ -247,16 +277,19 @@ pub fn plist_string(path: &Path, key: &str) -> Option<String> {
 
 pub fn plist_string_from_text(text: &str, key: &str) -> Option<String> {
     let k = format!("<key>{}</key>", key);
-    let i = text.find(&k)? + k.len();
-    let rest = &text[i..];
-    let s = rest.find("<string>")? + "<string>".len();
-    let e = rest[s..].find("</string>")? + s;
-    Some(rest[s..e].trim().to_string())
+    let rest = &text[text.find(&k)? + k.len()..];
+    // Only the value directly after the key counts.  Searching further would
+    // read the next key's string when the value is an <integer> or <true/>.
+    let inner = rest.trim_start().strip_prefix("<string>")?;
+    let end = inner.find("</string>")?;
+    Some(inner[..end].trim().to_string())
 }
 
 /// The version written in the app bundle's Info.plist (Bundle.main equivalent).
 pub fn bundle_version() -> String {
-    bundle_info("CFBundleShortVersionString").unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string())
+    // Fallback matches the Swift app (UpdateChecker.swift: "1.0.0") for a
+    // binary that runs outside a bundle; real builds read their Info.plist.
+    bundle_info("CFBundleShortVersionString").unwrap_or_else(|| "1.0.0".to_string())
 }
 
 /// Path of `Contents/Info.plist` for the running executable, when inside a bundle.
@@ -304,10 +337,12 @@ pub fn apple_script_literal(text: &str) -> String {
 }
 
 /// Write a temporary root shell script with owner-only permissions.
+/// create_new (O_EXCL) + mode at creation: never follows a pre-made symlink
+/// and the script is never readable by others, even for a moment.
 pub fn write_private_script(script: &str, path: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    fs::write(path, script.as_bytes())?;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+    let mut f = OpenOptions::new().write(true).create_new(true).mode(0o700).open(path)?;
+    f.write_all(script.as_bytes())?;
+    f.sync_all().ok();
     Ok(())
 }
 
@@ -333,4 +368,86 @@ pub fn run_osascript(script: &str) -> (i32, String) {
 
 pub fn temp_dir() -> PathBuf {
     std::env::temp_dir()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("horidriver-store-test-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        dir.join(name)
+    }
+
+    #[test]
+    fn iso8601_valid_and_round_trip() {
+        let t = 1_798_149_600.0; // 2026-12-24T22:00:00Z
+        assert_eq!(iso8601_utc(t), "2026-12-24T22:00:00Z");
+        assert_eq!(parse_iso8601("2026-12-24T22:00:00Z"), Some(t));
+        assert_eq!(parse_iso8601(" 2026-12-24T22:00:00Z "), Some(t));
+        for s in ["", "short", "2026-12-24T22:00:00", "2026-12-24 22:00:00Z", "2026-12-24T22:00:00Zx"] {
+            assert_eq!(parse_iso8601(s), None, "should reject {:?}", s);
+        }
+    }
+
+    #[test]
+    fn iso8601_never_panics_on_non_ascii() {
+        // Multi-byte characters at every field boundary used to panic.
+        let samples = [
+            "2026é-12-24T22:00:00Z",
+            "2026-12é-24T22:00:00Z",
+            "2026-12-24é22:00:00Z",
+            "2026-12-24T22é00:00Z",
+            "2026-12-24T22:00é00Z",
+            "2026-12-24T22:00:00🚀",
+            "🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀",
+            "2026-12-2🚀xxxxxxxxxxxxZ",
+        ];
+        for s in samples {
+            assert_eq!(parse_iso8601(s), None, "should reject {:?}", s);
+        }
+        assert_eq!(parse_iso8601("2026-13-24T22:00:00Z"), None);
+        assert_eq!(parse_iso8601("2026-12-24T24:00:00Z"), None);
+    }
+
+    #[test]
+    fn plist_string_requires_the_immediate_string_value() {
+        let ok = "<dict>\n\t<key>CFBundleShortVersionString</key>\n\t<string>1.0.1</string>\n</dict>";
+        assert_eq!(plist_string_from_text(ok, "CFBundleShortVersionString").as_deref(), Some("1.0.1"));
+        let integer_then_string = "<key>CFBundleShortVersionString</key><integer>7</integer><key>CFBundleName</key><string>HORIGIPWheel</string>";
+        assert_eq!(plist_string_from_text(integer_then_string, "CFBundleShortVersionString"), None);
+        assert_eq!(plist_string_from_text(integer_then_string, "CFBundleName").as_deref(), Some("HORIGIPWheel"));
+        assert_eq!(plist_string_from_text("<key>X</key><true/><key>Y</key><string>z</string>", "X"), None);
+        assert_eq!(plist_string_from_text("<key>A</key><string> 1.2 </string>", "A").as_deref(), Some("1.2"));
+        assert_eq!(plist_string_from_text("<key>Missing</key>", "Other"), None);
+        // A prefix key must not match the longer key name.
+        assert_eq!(plist_string_from_text("<key>CFBundleVersion</key><string>9</string>", "CFBundleShortVersionString"), None);
+    }
+
+    #[test]
+    fn read_tail_reads_only_the_end() {
+        let p = scratch("tail.log");
+        fs::write(&p, b"0123456789").unwrap();
+        assert_eq!(read_tail(&p, 100), "0123456789");
+        assert_eq!(read_tail(&p, 4), "6789");
+        assert_eq!(read_tail(&p, 10), "0123456789");
+        assert_eq!(read_tail(&p, 0), "");
+        assert_eq!(read_tail(&scratch("missing.log"), 10), "");
+        let _ = fs::remove_file(&p);
+    }
+
+    #[test]
+    fn private_script_is_exclusive_and_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let p = scratch("update_test.sh");
+        let _ = fs::remove_file(&p);
+        assert!(write_private_script("echo hi\n", &p).is_ok());
+        assert_eq!(fs::read_to_string(&p).unwrap(), "echo hi\n");
+        assert_eq!(fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o700);
+        // Second write must fail (create_new) instead of following/overwriting.
+        assert!(write_private_script("echo evil\n", &p).is_err());
+        assert_eq!(fs::read_to_string(&p).unwrap(), "echo hi\n");
+        let _ = fs::remove_file(&p);
+    }
 }

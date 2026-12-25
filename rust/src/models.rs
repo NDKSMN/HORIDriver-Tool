@@ -174,8 +174,8 @@ fn c_string(d: &[u8], offset: usize, length: usize) -> String {
 // MARK: - Configuration
 
 /// Field order matches the Swift JSON output (pretty printed, sorted keys).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct HoriConfig {
     pub deadzone_pct10: u16,
     pub generation: u32,
@@ -199,6 +199,97 @@ impl Default for HoriConfig {
             steer_left: -32768,
             steer_right: 32767,
         }
+    }
+}
+
+/// JSON decode matches the Swift app (HORIConfig.init(from:)): missing or
+/// null fields use the default, whole-number floats are accepted, and a
+/// remap list with the wrong length falls back to the identity map.  The
+/// result is sanitized like the Swift decoder does.
+impl<'de> Deserialize<'de> for HoriConfig {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        use serde::de::Error as DeError;
+        let value = serde_json::Value::deserialize(deserializer)?;
+        let obj = value
+            .as_object()
+            .ok_or_else(|| D::Error::custom("config must be a JSON object"))?;
+        let d = HoriConfig::default();
+
+        // Integer value from a JSON number: null is handled by the caller;
+        // integral floats like 540.0 count, strings/bools/fractions do not.
+        fn number_to_i128(v: &serde_json::Value, key: &str) -> Result<Option<i128>, String> {
+            match v {
+                serde_json::Value::Null => Ok(None),
+                serde_json::Value::Number(n) => {
+                    if let Some(i) = n.as_i64() {
+                        Ok(Some(i as i128))
+                    } else if let Some(u) = n.as_u64() {
+                        Ok(Some(u as i128))
+                    } else if let Some(f) = n.as_f64() {
+                        if f.is_finite() && f.fract() == 0.0 && (-1.0e18..=1.0e18).contains(&f) {
+                            Ok(Some(f as i128))
+                        } else {
+                            Err(format!("invalid value for {}", key))
+                        }
+                    } else {
+                        Err(format!("invalid value for {}", key))
+                    }
+                }
+                _ => Err(format!("invalid value for {}", key)),
+            }
+        }
+
+        fn int_field<T: TryFrom<i128>>(
+            obj: &serde_json::Map<String, serde_json::Value>,
+            key: &str,
+            default: T,
+        ) -> Result<T, String> {
+            match obj.get(key) {
+                None => Ok(default),
+                Some(v) => match number_to_i128(v, key)? {
+                    None => Ok(default),
+                    Some(i) => T::try_from(i).map_err(|_| format!("{} out of range", key)),
+                },
+            }
+        }
+
+        let remap: Vec<u8> = match obj.get("remap") {
+            None => d.remap.clone(),
+            Some(serde_json::Value::Null) => d.remap.clone(),
+            Some(serde_json::Value::Array(items)) => {
+                let mut out = Vec::with_capacity(items.len());
+                for item in items {
+                    let n = number_to_i128(item, "remap")
+                        .map_err(D::Error::custom)?
+                        .ok_or_else(|| D::Error::custom("invalid value for remap"))?;
+                    if !(0..=255).contains(&n) {
+                        return Err(D::Error::custom("remap value out of range"));
+                    }
+                    out.push(n as u8);
+                }
+                if out.len() == 17 {
+                    out
+                } else {
+                    d.remap.clone()
+                }
+            }
+            Some(_) => return Err(D::Error::custom("invalid value for remap")),
+        };
+
+        let cfg = HoriConfig {
+            deadzone_pct10: int_field(&obj, "deadzonePct10", d.deadzone_pct10).map_err(D::Error::custom)?,
+            generation: int_field(&obj, "generation", 0u32).map_err(D::Error::custom)?,
+            range_deg: int_field(&obj, "rangeDeg", d.range_deg).map_err(D::Error::custom)?,
+            remap,
+            sensitivity: int_field(&obj, "sensitivity", d.sensitivity).map_err(D::Error::custom)?,
+            steer_center: int_field(&obj, "steerCenter", d.steer_center).map_err(D::Error::custom)?,
+            steer_left: int_field(&obj, "steerLeft", d.steer_left).map_err(D::Error::custom)?,
+            steer_right: int_field(&obj, "steerRight", d.steer_right).map_err(D::Error::custom)?,
+        };
+        Ok(cfg.sanitized())
     }
 }
 
@@ -538,8 +629,9 @@ pub fn normalize_version(version: &str) -> String {
 
 /// Simple numeric compare used by the kext installer (1.2.3 vs 1.2.10).
 pub fn compare_versions_simple(a: &str, b: &str) -> i32 {
-    let pa: Vec<i64> = a.split('.').map(|s| s.parse::<i64>().unwrap_or(0)).collect();
-    let pb: Vec<i64> = b.split('.').map(|s| s.parse::<i64>().unwrap_or(0)).collect();
+    // Swift's split(separator: ".") drops empty parts (".5" -> [5]); match it.
+    let pa: Vec<i64> = a.split('.').filter(|s| !s.is_empty()).map(|s| s.parse::<i64>().unwrap_or(0)).collect();
+    let pb: Vec<i64> = b.split('.').filter(|s| !s.is_empty()).map(|s| s.parse::<i64>().unwrap_or(0)).collect();
     let n = pa.len().max(pb.len());
     for i in 0..n {
         let x = *pa.get(i).unwrap_or(&0);
@@ -671,5 +763,75 @@ mod tests {
         assert_eq!(compare_versions("v1.2", "1.2.0"), 0);
         assert_eq!(compare_versions_simple("1.0.1", "1.0.0"), 1);
         assert_eq!(normalize_version(" v1.0.0 "), "1.0.0");
+        // Empty dot parts are skipped, like Swift's split(separator: ".").
+        assert_eq!(compare_versions_simple(".5", "1.0.0"), 1);
+        assert_eq!(compare_versions_simple(".1", "1.0.0"), 0);
+        assert_eq!(compare_versions_simple("1..2", "1.0.2"), 1);
+        assert_eq!(compare_versions_simple("1.0", "1.0.0"), 0);
+    }
+
+    #[test]
+    fn config_json_like_swift() {
+        // null and missing fields fall back to the defaults.
+        let c: HoriConfig = serde_json::from_str(
+            "{\"rangeDeg\": null, \"sensitivity\": 120.0, \"deadzonePct10\": null, \"steerCenter\": null}",
+        )
+        .unwrap();
+        assert_eq!(c.range_deg, 900);
+        assert_eq!(c.sensitivity, 120);
+        assert_eq!(c.deadzone_pct10, 0);
+        assert_eq!(c.steer_center, 0);
+
+        // Whole-number floats (540.0) and explicit integers are accepted.
+        let c: HoriConfig = serde_json::from_str("{\"rangeDeg\": 540.0, \"generation\": 5.0, \"steerLeft\": -30000.0}").unwrap();
+        assert_eq!(c.range_deg, 540);
+        assert_eq!(c.generation, 5);
+        assert_eq!(c.steer_left, -30000);
+
+        // Remap list: exactly 17 entries is kept, any other length is identity.
+        let good = "[2,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,255]";
+        let c: HoriConfig = serde_json::from_str(&format!("{{\"remap\": {}}}", good)).unwrap();
+        assert_eq!(c.remap[0], 2);
+        assert_eq!(c.remap[16], 255);
+        let c: HoriConfig = serde_json::from_str("{\"remap\": [255, 99, 2]}").unwrap();
+        assert_eq!(c.remap, HoriConfig::default().remap);
+        let c: HoriConfig = serde_json::from_str(
+            "{\"remap\": [2,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,0]}",
+        )
+        .unwrap();
+        assert_eq!(c.remap, HoriConfig::default().remap);
+        let c: HoriConfig = serde_json::from_str("{\"remap\": null}").unwrap();
+        assert_eq!(c.remap, HoriConfig::default().remap);
+
+        // The decoded config is sanitized (clamps range, center, locks).
+        let c: HoriConfig =
+            serde_json::from_str("{\"rangeDeg\": 2000, \"steerCenter\": 31000, \"sensitivity\": 10}").unwrap();
+        assert_eq!(c.range_deg, 1080);
+        assert_eq!(c.steer_center, 30000);
+        assert_eq!(c.sensitivity, 50);
+        let c: HoriConfig = serde_json::from_str("{}").unwrap();
+        assert_eq!(c, HoriConfig::default());
+
+        // Wrong types, fractions and out-of-range values are errors.
+        for bad in [
+            "{\"rangeDeg\": 540.5}",
+            "{\"rangeDeg\": \"540\"}",
+            "{\"rangeDeg\": true}",
+            "{\"rangeDeg\": -1}",
+            "{\"rangeDeg\": 70000}",
+            "{\"steerLeft\": -32769}",
+            "{\"steerCenter\": 32768}",
+            "{\"generation\": -1}",
+            "{\"generation\": 4294967296}",
+            "{\"remap\": [256]}",
+            "{\"remap\": [-1]}",
+            "{\"remap\": [\"x\"]}",
+            "{\"remap\": [null]}",
+            "{\"remap\": 5}",
+            "[1, 2]",
+            "null",
+        ] {
+            assert!(serde_json::from_str::<HoriConfig>(bad).is_err(), "should reject {}", bad);
+        }
     }
 }

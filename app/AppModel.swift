@@ -69,6 +69,7 @@ final class AppModel: NSObject, ObservableObject {
     private var lastInstallCheck = Date.distantPast
     private var cachedInstall: (installed: String?, loaded: String?) = (nil, nil)
     private var installCheckInFlight = false
+    private var recheckPending = false
     private var installCheckGeneration = 0
     private var didAutoInstall = false
     private var terminateObserver: NSObjectProtocol?
@@ -164,7 +165,7 @@ final class AppModel: NSObject, ObservableObject {
         if demoMode {
             let demoInfo = HORIInfo(flags: 1, vendorId: 0x0F0D, productId: 0x0152,
                                     model: "HORI Racing Wheel Overdrive for Xbox Series X",
-                                    version: "1.0.0", configGeneration: 1, inputPackets: 0, logLength: 0)
+                                    version: "1.0.1", configGeneration: 1, inputPackets: 0, logLength: 0)
             info = demoInfo
             if didContinue || CommandLine.arguments.contains("--skip-setup") {
                 didContinue = true
@@ -220,8 +221,11 @@ final class AppModel: NSObject, ObservableObject {
     /// takes about a second, so running it synchronously froze the UI every
     /// few seconds on the setup screens.
     private func refreshInstallState(force: Bool) {
-        if !force && Date().timeIntervalSince(lastInstallCheck) < 3.0 {
-            applyInspection(installed: cachedInstall.installed, loaded: cachedInstall.loaded)
+        if !force && Date().timeIntervalSince(lastInstallCheck) < 15.0 {
+            // Never overwrite the Installing screen while the installer runs.
+            if !busyInstalling {
+                applyInspection(installed: cachedInstall.installed, loaded: cachedInstall.loaded)
+            }
             return
         }
         guard !installCheckInFlight else { return }
@@ -238,8 +242,17 @@ final class AppModel: NSObject, ObservableObject {
                 self.cachedInstall = (installed, loaded)
                 // The wheel may have come back, or an install may have started,
                 // while kmutil was running; never overwrite those states.
-                guard !self.demoMode, !self.client.isOpen, !self.busyInstalling else { return }
-                self.applyInspection(installed: installed, loaded: loaded)
+                if !self.demoMode, !self.client.isOpen, !self.busyInstalling {
+                    self.applyInspection(installed: installed, loaded: loaded)
+                }
+                // A Check Again click came in while kmutil was running: run one
+                // fresh check now instead of stacking workers.
+                if self.recheckPending {
+                    self.recheckPending = false
+                    if !self.busyInstalling, !self.client.isOpen {
+                        self.refreshInstallState(force: true)
+                    }
+                }
             }
         }
     }
@@ -280,9 +293,13 @@ final class AppModel: NSObject, ObservableObject {
 
     func checkAgain() {
         lastInstallCheck = .distantPast
-        installCheckInFlight = false
-        installCheckGeneration += 1
         if !isReady { setupState = .checking }
+        if installCheckInFlight {
+            // One worker is already running kmutil; let it finish and start one
+            // fresh check after it instead of stacking a worker per click.
+            recheckPending = true
+            return
+        }
         refreshSetup()
     }
 
@@ -336,6 +353,7 @@ final class AppModel: NSObject, ObservableObject {
             live = .zero
             lastInstallCheck = .distantPast
             installCheckInFlight = false
+            recheckPending = false
             installCheckGeneration += 1
             // Stop the fast poll at once; the setup screen appears as soon as
             // the background kext inspection finishes.
@@ -473,10 +491,15 @@ final class AppModel: NSObject, ObservableObject {
         let appLog = demoMode ? demoAppLog : AppLog.readTail(maxBytes: 40000)
         let d = driverLog.trimmingCharacters(in: .newlines)
         let a = appLog.trimmingCharacters(in: .newlines)
-        logText = "===== DRIVER LOG (HORIGIPWheel kext) =====\n" +
+        let text = "===== DRIVER LOG (HORIGIPWheel kext) =====\n" +
             (d.isEmpty ? "(no driver log)" : d) +
             "\n\n===== APP LOG =====\n" +
             (a.isEmpty ? "(no app log)" : a) + "\n"
+        // Only publish when the text changed: reassigning @Published every
+        // 1.5 s on the Logs tab redraws the view for nothing.
+        if logText != text {
+            logText = text
+        }
     }
 
     func copyLogs() {
@@ -560,7 +583,7 @@ final class AppModel: NSObject, ObservableObject {
     }
 
     private let demoDriverLog = """
-    [   31.204] started (1.0.0)
+    [   31.204] started (1.0.1)
     [   31.318] device: HORI Racing Wheel Overdrive for Xbox Series X (USB 0f0d:0152)
     [   31.320] interface opened, in=0x4a02(ep 82) out=0x4a01(ep 02) same=0 timer=1
     [   31.451] announce received (initSent=0)
@@ -572,7 +595,7 @@ final class AppModel: NSObject, ObservableObject {
     private let demoAppLog = """
     [2026-12-23 11:53:17.428] [app] HORIDriver Tool launched
     [2026-12-23 11:53:18.922] [agent] Background agent started
-    [2026-12-23 11:53:21.015] [app] Wheel detected: HORI Racing Wheel Overdrive for Xbox Series X, driver 1.0.0, USB 0F0D:0152
+    [2026-12-23 11:53:21.015] [app] Wheel detected: HORI Racing Wheel Overdrive for Xbox Series X, driver 1.0.1, USB 0F0D:0152
     [2026-12-23 11:53:24.380] [app] Saved settings to driver: range=540deg sens=100% deadzone=0.0% center=0 left=-32768 right=32767 remaps=1
     """
 
@@ -595,6 +618,7 @@ final class AppModel: NSObject, ObservableObject {
                 self.busyInstalling = false
                 self.lastInstallCheck = .distantPast
                 self.installCheckInFlight = false
+                self.recheckPending = false
                 self.installCheckGeneration += 1
                 if let error = error {
                     AppLog.log("Install failed: \(error)")

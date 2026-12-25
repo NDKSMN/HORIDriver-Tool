@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::driver;
 use crate::models::{compare_versions, compare_versions_simple, is_newer, normalize_version};
@@ -116,6 +116,8 @@ fn is_rust_asset(lower_name: &str) -> bool {
 /// Pick the asset for this edition.  The Rust edition uses the `_Rust` zip;
 /// the plain SwiftUI zip belongs to the other edition.
 pub fn parse_release(data: &[u8]) -> Option<ReleaseInfo> {
+    // A saved feed may start with a UTF-8 byte order mark; serde rejects it.
+    let data = data.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(data);
     let json: serde_json::Value = serde_json::from_slice(data).ok()?;
     let tag = json.get("tag_name")?.as_str()?.to_string();
     let version = normalize_version(&tag);
@@ -165,9 +167,39 @@ pub fn parse_release(data: &[u8]) -> Option<ReleaseInfo> {
     })
 }
 
+/// Turn a `file://` URL into a local path, percent-decoding `%XX` escapes
+/// (Swift's `URL` does the same).  Returns None for non-file URLs.
+fn file_url_path(url: &str) -> Option<PathBuf> {
+    let rest = url.strip_prefix("file://")?;
+    let bytes = rest.as_bytes();
+    let hex = |b: u8| -> Option<u8> {
+        match b {
+            b'0'..=b'9' => Some(b - b'0'),
+            b'a'..=b'f' => Some(b - b'a' + 10),
+            b'A'..=b'F' => Some(b - b'A' + 10),
+            _ => None,
+        }
+    };
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(h), Some(l)) = (hex(bytes[i + 1]), hex(bytes[i + 2])) {
+                out.push((h << 4) | l);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    use std::os::unix::ffi::OsStringExt;
+    Some(PathBuf::from(std::ffi::OsString::from_vec(out)))
+}
+
 pub fn fetch_latest_release() -> Option<ReleaseInfo> {
     let url = UpdateConfig::releases_url();
-    if let Some(path) = url.strip_prefix("file://") {
+    if let Some(path) = file_url_path(&url) {
         let data = fs::read(path).ok()?;
         return parse_release(&data);
     }
@@ -180,6 +212,7 @@ pub fn fetch_latest_release() -> Option<ReleaseInfo> {
             "Accept: application/vnd.github+json",
             "-A",
             &format!("HORIDriverTool/{}", current_version()),
+            "--",
             &url,
         ])
         .output()
@@ -199,6 +232,8 @@ pub fn clear_staging() {
 /// Download the release zip and unpack the app into the staging folder.
 /// Returns Ok(()) on success, or an error text.
 pub fn download_and_stage(release: &ReleaseInfo, allow_same_as_current: bool) -> Result<(), String> {
+    // A release without a usable asset must not leave an older staged update behind.
+    clear_staging();
     let asset_url = release.asset_url.clone().ok_or_else(|| "the release has no .zip asset".to_string())?;
     store::agent_log(&format!("Downloading update {} from {}", release.version, asset_url));
     fs::create_dir_all(store::staging_dir()).map_err(|e| format!("cannot create staging folder: {}", e))?;
@@ -215,12 +250,13 @@ fn stage_inner(release: &ReleaseInfo, asset_url: &str, allow_same_as_current: bo
         let _ = fs::remove_file(store::staging_dir().join(name));
     }
     let zip_url = staged_zip_url();
-    if let Some(path) = asset_url.strip_prefix("file://") {
-        fs::copy(path, &zip_url).map_err(|e| format!("cannot copy update zip: {}", e))?;
+    if let Some(path) = file_url_path(asset_url) {
+        fs::copy(&path, &zip_url).map_err(|e| format!("cannot copy update zip: {}", e))?;
     } else {
         let status = std::process::Command::new("/usr/bin/curl")
             .args(["-fsSL", "--max-time", "600", "-o"])
             .arg(&zip_url)
+            .arg("--")
             .arg(asset_url)
             .status()
             .map_err(|e| format!("download failed: {}", e))?;
@@ -249,6 +285,12 @@ fn stage_inner(release: &ReleaseInfo, asset_url: &str, allow_same_as_current: bo
     }
     if !is_newer(&staged_version, &current_version()) && !allow_same_as_current {
         return Err(format!("the downloaded app version {} is not newer than {}", staged_version, current_version()));
+    }
+    // Refuse a package built for the other edition (older zips have no marker).
+    if let Some(edition) = store::plist_string(&plist_path, "HORIEdition") {
+        if edition != EDITION {
+            return Err(format!("the downloaded update is the {} edition, not the Rust edition", edition));
+        }
     }
     let kext_info = staged_app_url().join("Contents/Resources/HORIGIPWheel.kext/Contents/Info.plist");
     let kext_version = store::plist_string(&kext_info, "CFBundleShortVersionString").ok_or_else(|| "the downloaded app does not include HORIGIPWheel.kext".to_string())?;
@@ -367,11 +409,36 @@ fn run_osascript_timeout(script: &str, timeout_secs: u64) -> (i32, String) {
 /// Install the staged app + kext through one admin prompt.  Returns true
 /// only when the script finished and printed "install-ok".
 pub fn install_staged() -> bool {
-    let script_path = store::temp_dir().join(format!("horidriver_update_{}.sh", std::process::id()));
-    if let Err(e) = store::write_private_script(&make_install_script(), &script_path) {
-        store::agent_log(&format!("Could not write update script: {}", e));
-        return false;
+    // Unpredictable name and O_EXCL creation: never follow a pre-made link.
+    let script = make_install_script();
+    let mut chosen: Option<PathBuf> = None;
+    for attempt in 0..3u32 {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let candidate = store::temp_dir().join(format!(
+            "horidriver_update_{}_{}_{}.sh",
+            std::process::id(),
+            nanos,
+            attempt
+        ));
+        match store::write_private_script(&script, &candidate) {
+            Ok(()) => {
+                chosen = Some(candidate);
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => {
+                store::agent_log(&format!("Could not write update script: {}", e));
+                return false;
+            }
+        }
     }
+    let script_path = match chosen {
+        Some(p) => p,
+        None => {
+            store::agent_log("Could not write update script: temporary file name collision");
+            return false;
+        }
+    };
     let shell_command = format!("/bin/bash {} 2>&1", shell_quote(&script_path.to_string_lossy()));
     let apple_script = format!("do shell script {} with administrator privileges", apple_script_literal(&shell_command));
     let result = run_osascript_timeout(&apple_script, 300);
@@ -400,6 +467,9 @@ pub fn restart_now() {
 // MARK: - Background update worker
 
 pub fn run_apple_script_dialog(message: &str, buttons: &[&str], default_button: usize) -> Option<String> {
+    if buttons.is_empty() {
+        return None;
+    }
     let escaped = message.replace('\\', "\\\\").replace('"', "\\\"");
     let button_list: Vec<String> = buttons.iter().map(|b| format!("\"{}\"", b)).collect();
     let def = default_button.clamp(1, buttons.len());
@@ -563,4 +633,60 @@ fn install(staged: &str, state: &mut UpdateState) -> bool {
 /// Same as compare_versions_simple re-exported for the kext install path.
 pub fn kext_version_ok(version: &str) -> bool {
     compare_versions_simple(version, &crate::driver::MINIMUM_KEXT_VERSION) >= 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn feed(assets: &[&str]) -> Vec<u8> {
+        let list: Vec<String> = assets
+            .iter()
+            .map(|name| format!("{{\"name\":\"{}\",\"browser_download_url\":\"file:///tmp/{}\"}}", name, name))
+            .collect();
+        format!("{{\"tag_name\":\"v1.0.2\",\"assets\":[{}]}}", list.join(",")).into_bytes()
+    }
+
+    #[test]
+    fn rust_edition_picks_rust_zip() {
+        let data = feed(&[
+            "HORIDriverTool-1.0.2.dmg",
+            "HORIDriverTool-1.0.2.zip",
+            "HORIGIPWheel-1.0.2.kext.zip",
+            "HORIDriverTool_Rust.dmg",
+            "HORIDriverTool_Rust.zip",
+        ]);
+        let r = parse_release(&data).unwrap();
+        assert_eq!(r.version, "1.0.2");
+        assert_eq!(r.asset_name.as_deref(), Some("HORIDriverTool_Rust.zip"));
+    }
+
+    #[test]
+    fn rust_edition_handles_order_case_and_fallback() {
+        let data = feed(&["HORIDriverTool_Rust.ZIP", "HORIDriverTool-1.0.2.zip"]);
+        assert_eq!(parse_release(&data).unwrap().asset_name.as_deref(), Some("HORIDriverTool_Rust.ZIP"));
+        let data = feed(&["Random.zip", "HORIDriverTool_Rust.zip"]);
+        assert_eq!(parse_release(&data).unwrap().asset_name.as_deref(), Some("HORIDriverTool_Rust.zip"));
+        let data = feed(&["HORIDriverTool-1.0.2.zip", "HORIGIPWheel-1.0.2.kext.zip"]);
+        assert_eq!(parse_release(&data).unwrap().asset_name, None);
+    }
+
+    #[test]
+    fn parse_release_strips_utf8_bom() {
+        let mut data = vec![0xEF, 0xBB, 0xBF];
+        data.extend_from_slice(&feed(&["HORIDriverTool_Rust.zip"]));
+        let r = parse_release(&data).unwrap();
+        assert_eq!(r.version, "1.0.2");
+        assert_eq!(r.asset_name.as_deref(), Some("HORIDriverTool_Rust.zip"));
+    }
+
+    #[test]
+    fn file_urls_are_percent_decoded() {
+        assert_eq!(file_url_path("file:///tmp/a%20b.zip"), Some(PathBuf::from("/tmp/a b.zip")));
+        assert_eq!(file_url_path("file:///tmp/plain.zip"), Some(PathBuf::from("/tmp/plain.zip")));
+        assert_eq!(file_url_path("file:///tmp/caf%C3%A9.zip"), Some(PathBuf::from("/tmp/café.zip")));
+        assert_eq!(file_url_path("file:///tmp/bad%2.zip"), Some(PathBuf::from("/tmp/bad%2.zip")));
+        assert_eq!(file_url_path("https://example.com/a.zip"), None);
+        assert_eq!(file_url_path("file:///tmp/100%25.zip"), Some(PathBuf::from("/tmp/100%.zip")));
+    }
 }

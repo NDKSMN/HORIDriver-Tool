@@ -46,10 +46,17 @@ enum AppLog {
     }
 
     static func readTail(maxBytes: Int) -> String {
-        guard let data = try? Data(contentsOf: fileURL) else { return "" }
-        if data.count <= maxBytes { return String(decoding: data, as: UTF8.self) }
-        let tail = data.suffix(maxBytes)
-        return String(decoding: tail, as: UTF8.self)
+        guard maxBytes > 0, let handle = try? FileHandle(forReadingFrom: fileURL) else { return "" }
+        defer { try? handle.close() }
+        guard let end = try? handle.seekToEnd() else { return "" }
+        let start = end > UInt64(maxBytes) ? end - UInt64(maxBytes) : 0
+        do {
+            try handle.seek(toOffset: start)
+            guard let data = try handle.readToEnd() else { return "" }
+            return String(decoding: data, as: UTF8.self)
+        } catch {
+            return ""
+        }
     }
 }
 

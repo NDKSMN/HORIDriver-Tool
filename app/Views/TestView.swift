@@ -127,7 +127,20 @@ struct TestView: View {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(color.opacity(0.28), lineWidth: 1)
         )
-        .animation(.easeOut(duration: 0.2), value: text)
+        .animation(.easeOut(duration: 0.2), value: driftBannerKey)
+    }
+
+    /// Stable state key for the banner animation.  `text` embeds live values
+    /// that change every 50 ms, so animating on it retriggered constantly.
+    private var driftBannerKey: String {
+        let hasData = model.live.hasRecentInput
+        if !model.live.hasEverHadInput { return "idle" }
+        if !hasData { return "stale" }
+        if nearCenter {
+            if abs(Int(model.live.outLX)) > 400 { return "drift" }
+            return model.live.outLX == 0 ? "rest0" : "rest"
+        }
+        return "turned"
     }
 
     // MARK: Calibration

@@ -192,7 +192,7 @@ struct SidebarStatusCard: View {
 
     private var connected: Bool { model.isReady && model.live.active }
     private var modelName: String { model.info?.model ?? "HORI Racing Wheel" }
-    private var driverVersion: String { model.info?.version ?? "1.0.0" }
+    private var driverVersion: String { model.info?.version ?? "1.0.1" }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {

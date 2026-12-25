@@ -25,7 +25,7 @@ ln -s /Applications "$STAGE/root/Applications"
 
 # Read-only compressed DMG for people who drag the app to Applications.
 /usr/bin/hdiutil create \
-  -volname "HORIDriver Tool $VERSION" \
+  -volname "HORIDriver Tool $VERSION (Rust)" \
   -srcfolder "$STAGE/root" \
   -ov -format UDZO "$DMG" >/dev/null
 

@@ -225,9 +225,14 @@ impl DriverClient {
             if kr != KERN_SUCCESS || out_size == 0 {
                 break;
             }
-            result.extend_from_slice(&out[..out_size]);
-            offset += out_size as u64;
-            if out_size < chunk {
+            // Never trust a driver-reported size beyond our own buffer.
+            let n = out_size.min(out.len());
+            if n == 0 {
+                break;
+            }
+            result.extend_from_slice(&out[..n]);
+            offset += n as u64;
+            if n < chunk {
                 break;
             }
         }

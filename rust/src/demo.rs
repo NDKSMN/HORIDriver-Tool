@@ -2,13 +2,24 @@
 //! demoLive()/demo logs of the Swift app.
 
 use crate::models::{Control, HoriConfig, HoriState};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Seconds since 2001-01-01, the Swift reference date used by the demo mode
+/// (Date().timeIntervalSinceReferenceDate).
+pub fn demo_time() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs_f64() - 978_307_200.0)
+        .unwrap_or(0.0)
+}
 
 pub fn demo_live(config: &HoriConfig, t: f64) -> HoriState {
-    let raw_steer_i = (26000.0 * (t * 0.8).sin()).round() as i64;
+    // Truncate like the Swift demo (Int16(...) / UInt16(clamping: Int(...))).
+    let raw_steer_i = (26000.0 * (t * 0.8).sin()) as i64;
     let raw_steer = raw_steer_i.clamp(-32767, 32767) as i16;
-    let raw_gas_i = ((((t * 0.55).sin() + 1.0) / 2.0) * 1023.0).round() as i64;
+    let raw_gas_i = ((((t * 0.55).sin() + 1.0) / 2.0) * 1023.0) as i64;
     let raw_gas = raw_gas_i.clamp(0, 1023) as u16;
-    let raw_brake_i = ((((t * 0.45).cos() + 1.0) / 2.0) * 350.0).round() as i64;
+    let raw_brake_i = ((((t * 0.45).cos() + 1.0) / 2.0) * 350.0) as i64;
     let raw_brake = raw_brake_i.clamp(0, 1023) as u16;
 
     let mut gip: u16 = 0;
@@ -74,7 +85,7 @@ pub fn demo_live(config: &HoriConfig, t: f64) -> HoriState {
         norm = (norm - if norm < 0.0 { -dz } else { dz }) / (1.0 - dz);
     }
     let scale = (900.0 / config.range_deg.max(1) as f64) * (config.sensitivity as f64 / 100.0);
-    let out_lx_i = (norm * scale * 32767.0).round() as i64;
+    let out_lx_i = (norm * scale * 32767.0) as i64;
     let out_lx = out_lx_i.clamp(-32767, 32767) as i16;
 
     HoriState {
@@ -102,7 +113,7 @@ pub fn demo_live(config: &HoriConfig, t: f64) -> HoriState {
 }
 
 pub const DEMO_DRIVER_LOG: &str = "\
-[   31.204] started (1.0.0)
+[   31.204] started (1.0.1)
 [   31.318] device: HORI Racing Wheel Overdrive for Xbox Series X (USB 0f0d:0152)
 [   31.320] interface opened, in=0x4a02(ep 82) out=0x4a01(ep 02) same=0 timer=1
 [   31.451] announce received (initSent=0)
@@ -113,5 +124,5 @@ pub const DEMO_DRIVER_LOG: &str = "\
 pub const DEMO_APP_LOG: &str = "\
 [2026-12-23 11:53:17.428] [app] HORIDriver Tool launched
 [2026-12-23 11:53:18.922] [agent] Background agent started
-[2026-12-23 11:53:21.015] [app] Wheel detected: HORI Racing Wheel Overdrive for Xbox Series X, driver 1.0.0, USB 0F0D:0152
+[2026-12-23 11:53:21.015] [app] Wheel detected: HORI Racing Wheel Overdrive for Xbox Series X, driver 1.0.1, USB 0F0D:0152
 [2026-12-23 11:53:24.380] [app] Saved settings to driver: range=540deg sens=100% deadzone=0.0% center=0 left=-32768 right=32767 remaps=1";
