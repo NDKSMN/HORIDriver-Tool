@@ -402,7 +402,7 @@ pub fn temp_dir() -> PathBuf {
 
 /// Shell pipeline that prints a SHA-256 digest over every regular file in a
 /// directory tree: the relative paths in byte order, then each file's hash.
-const TREE_DIGEST_BODY: &str = r#"cd "$1" 2>/dev/null || exit 1; /usr/bin/find . -type f -print0 | LC_ALL=C /usr/bin/sort -z | /usr/bin/xargs -0 /usr/bin/shasum -a 256 | /usr/bin/shasum -a 256 | /usr/bin/awk '{print $1}'"#;
+pub(crate) const TREE_DIGEST_BODY: &str = r#"cd "$1" 2>/dev/null || exit 1; /usr/bin/find . -type f -print0 | LC_ALL=C /usr/bin/sort -z | /usr/bin/xargs -0 /usr/bin/shasum -a 256 | /usr/bin/shasum -a 256 | /usr/bin/awk '{print $1}'"#;
 
 /// Hash a directory tree as the user before the admin prompt.  The same
 /// pipeline runs again as root inside the install script; the install stops

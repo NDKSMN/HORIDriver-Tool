@@ -889,6 +889,41 @@ mod tests {
     }
 
     #[test]
+    fn swift_and_rust_digest_pipelines_match() {
+        // The digest pipeline is copied into Swift and into the generated
+        // install scripts; all copies must stay byte-identical or one
+        // edition's installs would stop matching its own staged digest.
+        let swift_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../app/UpdateChecker.swift");
+        let src = fs::read_to_string(&swift_path).expect("read app/UpdateChecker.swift");
+        let unescaped = src.replace("\\\"", "\"");
+        let squash = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+        let swift_flat = squash(&unescaped);
+        assert!(
+            swift_flat.contains(&squash(store::TREE_DIGEST_BODY)),
+            "Swift treeDigest pipeline differs from Rust TREE_DIGEST_BODY"
+        );
+        assert!(
+            swift_flat.contains(&squash(store::tree_digest_function())),
+            "Swift treeDigestFunction differs from Rust tree_digest_function"
+        );
+        // And the Rust function itself prints the Rust helper's digest.
+        let dir = std::env::temp_dir().join(format!("hori-parity-digest-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("Contents/MacOS")).unwrap();
+        fs::write(dir.join("Contents/MacOS/Tool"), b"parity").unwrap();
+        let digest = store::tree_digest(&dir).expect("digest");
+        let out = std::process::Command::new("/bin/bash")
+            .arg("-c")
+            .arg(format!("{}\ndigest_tree \"$1\"", store::tree_digest_function()))
+            .arg("bash")
+            .arg(&dir)
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), digest);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn network_urls_must_be_https() {
         assert!(network_url_ok("https://github.com/a/b.zip"));
         assert!(!network_url_ok("http://github.com/a/b.zip"));
