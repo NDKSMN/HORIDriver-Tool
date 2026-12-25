@@ -895,7 +895,7 @@ fn install_menu_bar() {
 }
 
 pub fn run_gui() -> wry::Result<()> {
-    let args: Vec<String> = std::env::args().collect();
+    let args: Vec<String> = std::env::args_os().map(|a| a.to_string_lossy().into_owned()).collect();
     let demo = args.iter().any(|a| a == "--demo");
     let skip_setup = args.iter().any(|a| a == "--skip-setup");
     let start_tab: &'static str = args

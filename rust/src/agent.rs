@@ -136,7 +136,7 @@ pub fn ensure_installed() {
     }
     let exe = std::env::current_exe()
         .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_else(|_| std::env::args().next().unwrap_or_default());
+        .unwrap_or_else(|_| std::env::args_os().next().map(|a| a.to_string_lossy().into_owned()).unwrap_or_default());
     let data = make_plist(&xml_escape(&exe));
     let url = agent_plist_url();
     let old = fs::read(&url).ok();

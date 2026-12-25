@@ -80,7 +80,10 @@ enum UpdateChecker {
     }
 
     static func normalize(_ version: String) -> String {
-        var v = version.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Control characters are dropped so a feed tag can never forge log
+        // lines or terminal output.
+        var v = version.components(separatedBy: .controlCharacters).joined()
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         if v.lowercased().hasPrefix("v") { v.removeFirst() }
         return v.trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -169,7 +172,7 @@ enum UpdateChecker {
         var chosen: [String: Any]?
         // The exact SwiftUI asset name wins over look-alike names, so a decoy
         // that only shares a prefix cannot win.
-        let exact = "horidrivertool-\(version).zip"
+        let exact = "horidrivertool-\(version.lowercased()).zip"
         for asset in assets where (asset["name"] as? String ?? "").lowercased() == exact {
             chosen = asset
             break

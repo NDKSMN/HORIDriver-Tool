@@ -23,3 +23,8 @@ sudo bash ../setup_helper.sh
 The helper files go to a root-owned folder that other users cannot write:
 `/Library/Application Support/HORIGIPWheel/`. If an older install put them in
 `/usr/local/libexec`, the script removes those copies and restarts the service.
+
+If `wheel_config` links a non-system library (for example Homebrew `libusb`
+from a user-writable folder), the installer copies that library into the
+same root-owned folder and points `wheel_config` at the copy. The helper
+never loads a user-writable library as root.
