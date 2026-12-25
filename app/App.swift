@@ -211,7 +211,7 @@ struct SidebarStatusCard: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 7) {
                 Circle()
-                    .fill(connected ? Color.horiGreen : Color.horiAmber)
+                    .fill(connected ? Color.horiGreen : Color.horiAmberInk)
                     .frame(width: 8, height: 8)
                     .animation(.easeOut(duration: 0.25), value: connected)
                 Text(connected ? "Wheel connected" : "Wheel offline")
@@ -273,7 +273,7 @@ struct TopBarView: View {
             if model.hasUnsavedChanges {
                 HStack(spacing: 5) {
                     Circle()
-                        .fill(Color.horiAmber)
+                        .fill(Color.horiAmberInk)
                         .frame(width: 6, height: 6)
                     Text("Unsaved changes")
                         .font(.system(size: 11.5, weight: .medium))

@@ -924,6 +924,9 @@ pub fn run_gui() -> wry::Result<()> {
     let webview = WebViewBuilder::new()
         .with_html(html)
         .with_ipc_handler(handler)
+        // The page has no links, and its IPC bridge can trigger admin prompts:
+        // never let the webview navigate to anything but the bundled content.
+        .with_navigation_handler(|url| url == "about:blank" || url.starts_with("data:"))
         .with_accept_first_mouse(true)
         .build(&window)?;
 

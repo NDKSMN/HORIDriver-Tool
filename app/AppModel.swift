@@ -343,9 +343,21 @@ final class AppModel: NSObject, ObservableObject {
         live = client.getState() ?? .zero
     }
 
+    /// Last connection state seen, for the VoiceOver announcement below.
+    private var lastConnected: Bool?
+
+    /// Announce connection changes with the same text as the web UI.
+    private func noteConnectionChange() {
+        let now = isReady && live.active
+        defer { lastConnected = now }
+        guard let previous = lastConnected, previous != now else { return }
+        announce(now ? "Wheel connected" : "Wheel offline")
+    }
+
     private func pollState() {
         if demoMode {
             live = demoLive()
+            noteConnectionChange()
             return
         }
         guard let state = client.getState() else {
@@ -353,6 +365,7 @@ final class AppModel: NSObject, ObservableObject {
             AppLog.log("Lost connection to driver: \(err)")
             client.close()
             live = .zero
+            noteConnectionChange()
             lastInstallCheck = .distantPast
             installCheckInFlight = false
             recheckPending = false
@@ -364,6 +377,7 @@ final class AppModel: NSObject, ObservableObject {
             return
         }
         live = state
+        noteConnectionChange()
     }
 
     // MARK: Config editing
