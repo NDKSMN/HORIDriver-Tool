@@ -288,17 +288,14 @@ pub fn loaded_kext_version() -> Option<String> {
     Some(rest[..end].to_string())
 }
 
-/// Prefer the kext bundled in the app; fall back to the Desktop copy.
+/// The kext bundled in the app.  Never install a kext from a user-writable
+/// folder such as the Desktop.
 pub fn install_source() -> Option<String> {
     if let Some(res) = store::bundle_resources_dir() {
         let bundled = res.join(KEXT_NAME);
         if bundled.join("Contents/Info.plist").exists() {
             return Some(bundled.to_string_lossy().into_owned());
         }
-    }
-    let desktop = store::home_dir().join("Desktop").join(KEXT_NAME);
-    if desktop.join("Contents/Info.plist").exists() {
-        return Some(desktop.to_string_lossy().into_owned());
     }
     None
 }
@@ -325,10 +322,10 @@ if [ -z "{digest}" ] || [ "$GOT" != "{digest}" ]; then
     echo "The kext files changed after they were checked. Nothing was installed." >&2
     exit 15
 fi
-rm -rf "$DST" || exit 10
-cp -R "$SRC" "$DST" || exit 11
-chown -R root:wheel "$DST" || exit 12
-chmod -R 755 "$DST" || exit 13
+/bin/rm -rf "$DST" || exit 10
+/bin/cp -R "$SRC" "$DST" || exit 11
+/usr/sbin/chown -R root:wheel "$DST" || exit 12
+/bin/chmod -R 755 "$DST" || exit 13
 OUT=$(/usr/bin/kmutil load -z -p "$DST" 2>&1)
 RC=$?
 if [ -n "$OUT" ]; then echo "$OUT"; fi

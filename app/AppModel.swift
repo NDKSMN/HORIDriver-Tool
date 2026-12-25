@@ -648,7 +648,7 @@ final class AppModel: NSObject, ObservableObject {
         let source = DriverInstall.installSource()
         AppLog.log("Installing driver (source: \(source ?? "not found"))")
         guard let source = source else {
-            alertMessage = "HORIGIPWheel.kext was not found inside the app or on the Desktop."
+            alertMessage = "HORIGIPWheel.kext was not found inside the app."
             return
         }
         busyInstalling = true

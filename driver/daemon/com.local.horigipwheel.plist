@@ -7,7 +7,7 @@
 	<key>ProgramArguments</key>
 	<array>
 		<string>/bin/bash</string>
-		<string>/usr/local/libexec/horigipwheel-helper.sh</string>
+		<string>/Library/Application Support/HORIGIPWheel/horigipwheel-helper.sh</string>
 	</array>
 	<key>RunAtLoad</key>
 	<true/>

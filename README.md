@@ -179,7 +179,7 @@ Run those as root, then restart.
 
 ### Boot helper (recommended)
 
-The app installs only the kext. If the wheel is not detected after a restart or a re-plug, install the boot helper (`driver/setup_helper.sh`). It keeps the wheel in USB configuration 1 (macOS needs that to publish the interface the driver matches) and reloads the driver if it is not loaded. Build the helper binary first (`driver/helper/wheel_config`, needs `libusb`; see [`driver/helper/README.md`](driver/helper/README.md)): `setup_helper.sh` stops with an error if the binary is missing.
+The app installs only the kext. If the wheel is not detected after a restart or a re-plug, install the boot helper (`sudo bash driver/setup_helper.sh`). It keeps the wheel in USB configuration 1 (macOS needs that to publish the interface the driver matches) and reloads the driver if it is not loaded. It installs its files to `/Library/Application Support/HORIGIPWheel/` (owned by root). Build the helper binary first (`driver/helper/wheel_config`, needs `libusb`; see [`driver/helper/README.md`](driver/helper/README.md)): `setup_helper.sh` stops with an error if the binary is missing.
 
 ---
 
@@ -368,6 +368,9 @@ bash app/make_dmg.sh          # -> dist/HORIDriverTool-<version>.dmg and dist/HO
 Useful commands:
 
 ```bash
+# Run the SwiftUI edition logic self-tests (no GUI, driver or network needed)
+bash app/tests/run_tests.sh
+
 # Regenerate the transparent black-wheel icon (PNG + ICNS + docs/icon-1024.png)
 bash app/make_icons.sh
 
@@ -444,7 +447,7 @@ HORIGIPWeelMacDriver/
 <details>
 <summary><b>Is it safe to remove the driver?</b></summary>
 
-Yes. Delete `/Library/Extensions/HORIGIPWheel.kext`, delete `~/Library/Application Support/HORIDriverTool/`, and remove `~/Library/LaunchAgents/com.local.horidrivertool.agent.plist`. Then restart your Mac. Uninstalling the app does not delete the kext by itself.
+Yes. Delete `/Library/Extensions/HORIGIPWheel.kext`, delete `~/Library/Application Support/HORIDriverTool/`, and remove `~/Library/LaunchAgents/com.local.horidrivertool.agent.plist`. If you installed the optional boot helper, also unload and remove `/Library/LaunchDaemons/com.local.horigipwheel.plist` and delete `/Library/Application Support/HORIGIPWheel/` (older installs had files in `/usr/local/libexec`). Then restart your Mac. Uninstalling the app does not delete the kext by itself.
 </details>
 
 <details>

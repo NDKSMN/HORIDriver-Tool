@@ -390,7 +390,7 @@ enum UpdateChecker {
         }
         try? FileManager.default.removeItem(at: zipURL)
         succeeded = true
-        AppLog.log("Update \(stagedVersion) (kext \(kextVersion)) downloaded and staged in \(stagingDir.path)", source: "agent")
+        AppLog.log("Update \(stagedVersion) (kext \(kextVersion)) downloaded and staged", source: "agent")
         return nil
     }
 
