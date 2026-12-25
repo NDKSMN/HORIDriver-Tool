@@ -5,8 +5,19 @@
 #    USB interface, also after a replug) so the driver can match it and run
 #    the Xbox GIP handshake (lights on, controller appears).
 KEXT=/Library/Extensions/HORIGIPWheel.kext
-CONFIG=/usr/local/libexec/wheel_config
+DIR="/Library/Application Support/HORIGIPWheel"
+CONFIG="$DIR/wheel_config"
 LOG=/var/log/horigipwheel.log
+
+run_config() {
+    # Only run a root-owned binary with no group/other write bits.
+    local owner mode
+    owner="$(/usr/bin/stat -f '%u' "$CONFIG" 2>/dev/null)" || return 0
+    mode="$(/usr/bin/stat -f '%Lp' "$CONFIG" 2>/dev/null)" || return 0
+    if [ "$owner" = "0" ] && [ $((0$mode & 022)) -eq 0 ]; then
+        "$CONFIG" >/dev/null 2>&1
+    fi
+}
 
 i=0
 while true; do
@@ -16,7 +27,7 @@ while true; do
             /usr/bin/kmutil load -z -p "$KEXT" >> "$LOG" 2>&1
         fi
     fi
-    [ -x "$CONFIG" ] && "$CONFIG" >/dev/null 2>&1
+    run_config
     i=$((i + 1))
     sleep 2
 done

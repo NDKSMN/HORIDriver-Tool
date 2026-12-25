@@ -235,6 +235,7 @@ pub fn fetch_latest_release() -> Option<ReleaseInfo> {
     }
     let out = std::process::Command::new("/usr/bin/curl")
         .args([
+            "-q",
             "-fsSL",
             "--proto",
             "=https",
@@ -328,7 +329,7 @@ fn stage_inner(release: &ReleaseInfo, asset_url: &str, allow_same_as_current: bo
             return Err("download failed: the update URL is not HTTPS".to_string());
         }
         let status = std::process::Command::new("/usr/bin/curl")
-            .args(["-fsSL", "--proto", "=https", "--proto-redir", "=https", "--max-time", "600", "-o"])
+            .args(["-q", "-fsSL", "--proto", "=https", "--proto-redir", "=https", "--max-time", "600", "-o"])
             .arg(&zip_url)
             .arg("--")
             .arg(asset_url)
@@ -404,10 +405,9 @@ fn stage_inner(release: &ReleaseInfo, asset_url: &str, allow_same_as_current: bo
     store::write_atomic(&staged_version_url(), staged_version.as_bytes()).map_err(|e| format!("could not record the staged update version: {}", e))?;
     let _ = fs::remove_file(&zip_url);
     store::agent_log(&format!(
-        "Update {} (kext {}) downloaded and staged in {}",
+        "Update {} (kext {}) downloaded and staged",
         staged_version,
-        kext_version,
-        store::staging_dir().display()
+        kext_version
     ));
     Ok(())
 }

@@ -249,15 +249,13 @@ enum DriverInstall {
         return String(rest[..<end])
     }
 
-    /// Prefer the kext bundled in the app; fall back to the Desktop copy.
+    /// The kext bundled in the app.  Never install a kext from a user-writable
+    /// folder such as the Desktop.
     static func installSource() -> String? {
         if let res = Bundle.main.resourceURL {
             let bundled = res.appendingPathComponent(kextName).path
             if FileManager.default.fileExists(atPath: bundled + "/Contents/Info.plist") { return bundled }
         }
-        let desktop = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Desktop").appendingPathComponent(kextName).path
-        if FileManager.default.fileExists(atPath: desktop + "/Contents/Info.plist") { return desktop }
         return nil
     }
 
@@ -284,10 +282,10 @@ enum DriverInstall {
             echo "The kext files changed after they were checked. Nothing was installed." >&2
             exit 15
         fi
-        rm -rf "$DST" || exit 10
-        cp -R "$SRC" "$DST" || exit 11
-        chown -R root:wheel "$DST" || exit 12
-        chmod -R 755 "$DST" || exit 13
+        /bin/rm -rf "$DST" || exit 10
+        /bin/cp -R "$SRC" "$DST" || exit 11
+        /usr/sbin/chown -R root:wheel "$DST" || exit 12
+        /bin/chmod -R 755 "$DST" || exit 13
         OUT=$(/usr/bin/kmutil load -z -p "$DST" 2>&1)
         RC=$?
         if [ -n "$OUT" ]; then echo "$OUT"; fi

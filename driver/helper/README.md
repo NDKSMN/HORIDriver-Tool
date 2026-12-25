@@ -17,5 +17,9 @@ clang wheel_config.c -I/usr/local/include/libusb-1.0 -L/usr/local/lib -lusb-1.0 
 Then install the helper from a root shell:
 
 ```bash
-bash ../setup_helper.sh
+sudo bash ../setup_helper.sh
 ```
+
+The helper files go to a root-owned folder that other users cannot write:
+`/Library/Application Support/HORIGIPWheel/`. If an older install put them in
+`/usr/local/libexec`, the script removes those copies and restarts the service.

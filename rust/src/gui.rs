@@ -633,7 +633,7 @@ impl Model {
         let source = match source {
             Some(s) => s,
             None => {
-                self.alert_message = Some("HORIGIPWheel.kext was not found inside the app or on the Desktop.".into());
+                self.alert_message = Some("HORIGIPWheel.kext was not found inside the app.".into());
                 return;
             }
         };
@@ -926,7 +926,7 @@ pub fn run_gui() -> wry::Result<()> {
         .with_ipc_handler(handler)
         // The page has no links, and its IPC bridge can trigger admin prompts:
         // never let the webview navigate to anything but the bundled content.
-        .with_navigation_handler(|url| url == "about:blank" || url.starts_with("data:"))
+        .with_navigation_handler(|url| url == "about:blank")
         .with_accept_first_mouse(true)
         .build(&window)?;
 
