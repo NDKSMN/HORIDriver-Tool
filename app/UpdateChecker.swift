@@ -83,6 +83,8 @@ enum UpdateChecker {
         // Control characters are dropped so a feed tag can never forge log
         // lines or terminal output.
         var v = version.components(separatedBy: .controlCharacters).joined()
+            .replacingOccurrences(of: "\u{2028}", with: "")
+            .replacingOccurrences(of: "\u{2029}", with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         if v.lowercased().hasPrefix("v") { v.removeFirst() }
         return v.trimmingCharacters(in: .whitespacesAndNewlines)

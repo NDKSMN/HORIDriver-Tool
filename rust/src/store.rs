@@ -4,7 +4,7 @@
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -160,7 +160,18 @@ pub fn setup_log() {
             // the new file, never a half-emptied one (like Swift's atomic write).
             let _ = write_atomic(&file, tail.as_bytes());
         }
+        // The log can sit in a shared folder such as ~/Library/Logs: keep it
+        // readable by the user only.
+        let _ = fs::set_permissions(&file, fs::Permissions::from_mode(0o600));
     }
+}
+
+/// Replace control characters and Unicode line separators with spaces, so a
+/// single message can never look like several lines.
+pub fn single_line(text: &str) -> String {
+    text.chars()
+        .map(|c| if c.is_control() || c == '\u{2028}' || c == '\u{2029}' { ' ' } else { c })
+        .collect()
 }
 
 /// Keep a log message on one line and replace the user's home path with `~`,
@@ -173,7 +184,7 @@ fn log_safe(message: &str) -> String {
     } else {
         message.to_string()
     };
-    text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect()
+    single_line(&text)
 }
 
 pub fn log_message(message: &str, source: &str) {
@@ -190,7 +201,7 @@ pub fn log_message(message: &str, source: &str) {
     match OpenOptions::new()
         .create(true)
         .append(true)
-        .mode(0o644)
+        .mode(0o600)
         .open(log_file())
     {
         Ok(mut f) => {

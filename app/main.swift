@@ -16,6 +16,7 @@ if arguments.contains("--help") || arguments.contains("-h") {
       --check-updates   Print the latest release info and exit
       --stage-update    Download and stage the latest release and exit
       --apply-config    Apply the saved settings once and exit
+      --background-agent  Run the silent background worker (started at login)
       --help            Show this help
       --version         Show the version
     """)
@@ -43,7 +44,7 @@ if arguments.contains("--background-agent") {
     let newer = release.map { UpdateChecker.isNewer($0.version, than: UpdateChecker.currentVersion) } ?? false
     let kext = DriverInstall.installedVersion()
     let kextNewer = release.map { r in kext.map { UpdateChecker.isNewer(r.version, than: $0) } ?? false } ?? false
-    print("current=\(UpdateChecker.currentVersion) latest=\(release?.version ?? "none") newer=\(newer) asset=\(release?.assetName ?? "none") kext=\(kext ?? "none") kextNewer=\(kextNewer)")
+    print("current=\(UpdateChecker.currentVersion) latest=\(release?.version ?? "none") newer=\(newer) asset=\(release?.assetName.map { AppLog.logSafe($0) } ?? "none") kext=\(kext ?? "none") kextNewer=\(kextNewer)")
     exit(release == nil ? 1 : 0)
 } else if arguments.contains("--stage-update") {
     guard let release = UpdateChecker.fetchLatestRelease() else {

@@ -6,7 +6,8 @@ interface the driver matches, and the helper also reloads `HORIGIPWheel.kext` if
 loaded.
 
 `horigipwheel-helper.sh` (in `../daemon/`) runs as a small root LaunchDaemon. Every two
-seconds it runs `wheel_config` and, if needed, loads `HORIGIPWheel.kext`.
+seconds it runs `wheel_config`; about every 20 seconds it also loads `HORIGIPWheel.kext`
+if it is not loaded.
 
 Build `wheel_config` (needs libusb: `brew install libusb`):
 

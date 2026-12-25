@@ -4,6 +4,9 @@
 #  - sets USB configuration 1 on the wheel (macOS needs this to publish the
 #    USB interface, also after a replug) so the driver can match it and run
 #    the Xbox GIP handshake (lights on, controller appears).
+# Fixed PATH: never run tools from user-writable folders as root.
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+export PATH
 KEXT=/Library/Extensions/HORIGIPWheel.kext
 DIR="/Library/Application Support/HORIGIPWheel"
 CONFIG="$DIR/wheel_config"
