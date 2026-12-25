@@ -156,7 +156,6 @@ struct SteeringGauge: View {
                         .position(x: x, y: halfHeight)
                 }
                 .frame(width: w, height: geo.size.height)
-                .animation(.easeOut(duration: 0.08), value: outputNorm)
             }
             .frame(height: 28)
 
@@ -211,8 +210,6 @@ struct ControlChip: View {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .strokeBorder(active ? Color.horiAccentFill : Color.primary.opacity(0.08), lineWidth: 1)
         )
-        .animation(.easeOut(duration: 0.08), value: active)
-        .animation(.easeOut(duration: 0.06), value: level)
     }
 }
 

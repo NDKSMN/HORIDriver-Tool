@@ -2,13 +2,14 @@ import SwiftUI
 
 struct TestView: View {
     @EnvironmentObject var model: AppModel
+    @EnvironmentObject var liveStore: LiveStore
 
     private var outputNorm: Double {
-        max(-1, min(1, Double(model.live.outLX) / 32767.0))
+        max(-1, min(1, Double(liveStore.state.outLX) / 32767.0))
     }
 
     private var rawNorm: Double {
-        max(-1, min(1, Double(model.live.rawSteer) / 32767.0))
+        max(-1, min(1, Double(liveStore.state.rawSteer) / 32767.0))
     }
 
     private var outputAngle: Double {
@@ -22,7 +23,7 @@ struct TestView: View {
     }
 
     private var restDistance: Double {
-        abs(Double(model.live.rawSteer) - Double(model.config.steerCenter))
+        abs(Double(liveStore.state.rawSteer) - Double(model.config.steerCenter))
     }
 
     private var nearCenter: Bool { restDistance < span * 0.05 }
@@ -30,13 +31,13 @@ struct TestView: View {
     // Locks need real wheel input: with no data rawSteer is 0 and a saved
     // center far from zero would otherwise enable a lock with a bogus value.
     private var canSetLeft: Bool {
-        model.live.hasEverHadInput &&
-        Double(model.live.rawSteer) < Double(model.config.steerCenter) - span * 0.10
+        liveStore.state.hasEverHadInput &&
+        Double(liveStore.state.rawSteer) < Double(model.config.steerCenter) - span * 0.10
     }
 
     private var canSetRight: Bool {
-        model.live.hasEverHadInput &&
-        Double(model.live.rawSteer) > Double(model.config.steerCenter) + span * 0.10
+        liveStore.state.hasEverHadInput &&
+        Double(liveStore.state.rawSteer) > Double(model.config.steerCenter) + span * 0.10
     }
 
     var body: some View {
@@ -67,7 +68,7 @@ struct TestView: View {
                 HStack {
                     CardTitle(text: "Steering test", icon: "steeringwheel")
                     Spacer()
-                    if !model.live.hasRecentInput {
+                    if !liveStore.state.hasRecentInput {
                         Text("Waiting for wheel data…")
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(Color.horiAmberInk)
@@ -81,7 +82,7 @@ struct TestView: View {
                     Divider().frame(height: 30).opacity(0.5)
                     stat("Output", String(format: "%+.0f%%", outputNorm * 100))
                     Divider().frame(height: 30).opacity(0.5)
-                    stat("Raw value", "\(model.live.rawSteer)")
+                    stat("Raw value", "\(liveStore.state.rawSteer)")
                 }
 
                 driftBanner
@@ -90,23 +91,23 @@ struct TestView: View {
     }
 
     private var driftBanner: some View {
-        let hasData = model.live.hasRecentInput
-        let drifting = hasData && nearCenter && abs(Int(model.live.outLX)) > 400
+        let hasData = liveStore.state.hasRecentInput
+        let drifting = hasData && nearCenter && abs(Int(liveStore.state.outLX)) > 400
         let resting = hasData && nearCenter && !drifting
         let color: Color = drifting ? .horiAmberInk : (resting ? .horiGreenInk : .horiBlue)
         let icon = drifting ? "exclamationmark.triangle.fill" : (resting ? "checkmark.circle.fill" : "arrow.left.and.right.circle.fill")
         let text: String
-        if !model.live.hasEverHadInput {
+        if !liveStore.state.hasEverHadInput {
             text = "Turn the wheel to see live values."
         } else if !hasData {
             text = "No recent wheel data. Touch the wheel to check for drift."
         } else if drifting {
-            text = "Drift detected: the wheel is near center but macOS still gets \(model.live.outLX). Press Zero Center below to fix it."
+            text = "Drift detected: the wheel is near center but macOS still gets \(liveStore.state.outLX). Press Zero Center below to fix it."
         } else if resting {
-            if model.live.outLX == 0 {
+            if liveStore.state.outLX == 0 {
                 text = "No drift. The wheel rests at center and macOS gets zero."
             } else {
-                text = "No drift. The wheel rests near center. macOS gets only \(model.live.outLX)."
+                text = "No drift. The wheel rests near center. macOS gets only \(liveStore.state.outLX)."
             }
         } else {
             text = "Wheel is turned. Let go of the wheel so it rests straight to check drift."
@@ -137,12 +138,12 @@ struct TestView: View {
     /// Stable state key for the banner animation.  `text` embeds live values
     /// that change every 50 ms, so animating on it retriggered constantly.
     private var driftBannerKey: String {
-        let hasData = model.live.hasRecentInput
-        if !model.live.hasEverHadInput { return "idle" }
+        let hasData = liveStore.state.hasRecentInput
+        if !liveStore.state.hasEverHadInput { return "idle" }
         if !hasData { return "stale" }
         if nearCenter {
-            if abs(Int(model.live.outLX)) > 400 { return "drift" }
-            return model.live.outLX == 0 ? "rest0" : "rest"
+            if abs(Int(liveStore.state.outLX)) > 400 { return "drift" }
+            return liveStore.state.outLX == 0 ? "rest0" : "rest"
         }
         return "turned"
     }
@@ -160,7 +161,7 @@ struct TestView: View {
                         .controlSize(.small)
                 }
 
-                Text("Calibrate once if the wheel pulls to one side or does not reach full lock. Raw value now: \(model.live.rawSteer)")
+                Text("Calibrate once if the wheel pulls to one side or does not reach full lock. Raw value now: \(liveStore.state.rawSteer)")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -168,15 +169,15 @@ struct TestView: View {
                 calibrationStep(
                     number: 1,
                     title: "Let the wheel rest straight",
-                    detail: model.live.hasEverHadInput ? "Zeroes the center. This also fixes drift." : "Waiting for wheel input.",
+                    detail: liveStore.state.hasEverHadInput ? "Zeroes the center. This also fixes drift." : "Waiting for wheel input.",
                     buttonTitle: "Zero Center",
-                    enabled: model.live.hasEverHadInput,
+                    enabled: liveStore.state.hasEverHadInput,
                     action: { model.zeroCenter() }
                 )
                 calibrationStep(
                     number: 2,
                     title: "Turn the wheel fully left",
-                    detail: !model.live.hasEverHadInput ? "Waiting for wheel input." : (canSetLeft ? "At the left lock. Press to save this position." : "Turn further left until the button turns on."),
+                    detail: !liveStore.state.hasEverHadInput ? "Waiting for wheel input." : (canSetLeft ? "At the left lock. Press to save this position." : "Turn further left until the button turns on."),
                     buttonTitle: "Set Left Lock",
                     enabled: canSetLeft,
                     action: { model.setLeftLock() }
@@ -184,7 +185,7 @@ struct TestView: View {
                 calibrationStep(
                     number: 3,
                     title: "Turn the wheel fully right",
-                    detail: !model.live.hasEverHadInput ? "Waiting for wheel input." : (canSetRight ? "At the right lock. Press to save this position." : "Turn further right until the button turns on."),
+                    detail: !liveStore.state.hasEverHadInput ? "Waiting for wheel input." : (canSetRight ? "At the right lock. Press to save this position." : "Turn further right until the button turns on."),
                     buttonTitle: "Set Right Lock",
                     enabled: canSetRight,
                     action: { model.setRightLock() }
@@ -252,8 +253,8 @@ struct TestView: View {
                 LazyVGrid(columns: columns, spacing: 7) {
                     ForEach(Control.allCases.filter { !$0.isPedal }) { control in
                         ControlChip(control: control,
-                                    active: model.live.outputPressed(control),
-                                    level: model.live.outputLevel(control))
+                                    active: liveStore.state.outputPressed(control),
+                                    level: liveStore.state.outputLevel(control))
                     }
                 }
                 Text("Chips light up after remapping, so you see exactly what macOS receives.")
@@ -277,16 +278,15 @@ struct TestView: View {
                                 Capsule().fill(Color.primary.opacity(0.08))
                                 Capsule()
                                     .fill(Color.horiAccent)
-                                    .frame(width: max(0, geo.size.width * CGFloat(model.live.outputLevel(control))))
+                                    .frame(width: max(0, geo.size.width * CGFloat(liveStore.state.outputLevel(control))))
                             }
                         }
                         .frame(height: 9)
-                        Text("\(Int((model.live.outputLevel(control) * 100).rounded()))%")
+                        Text("\(Int((liveStore.state.outputLevel(control) * 100).rounded()))%")
                             .font(.system(size: 11.5, weight: .semibold, design: .rounded))
                             .monospacedDigit()
                             .frame(width: 38, alignment: .trailing)
                     }
-                    .animation(.easeOut(duration: 0.06), value: model.live.outputLevel(control))
                 }
             }
         }
@@ -297,14 +297,14 @@ struct TestView: View {
             VStack(alignment: .leading, spacing: 9) {
                 CardTitle(text: "Raw wheel data", icon: "waveform.path.ecg")
                 HStack(spacing: 16) {
-                    rawItem("GIP buttons", String(format: "0x%04X", model.live.gipButtons))
-                    rawItem("Gas raw", "\(model.live.rawGas)")
-                    rawItem("Brake raw", "\(model.live.rawBrake)")
+                    rawItem("GIP buttons", String(format: "0x%04X", liveStore.state.gipButtons))
+                    rawItem("Gas raw", "\(liveStore.state.rawGas)")
+                    rawItem("Brake raw", "\(liveStore.state.rawBrake)")
                 }
                 HStack(spacing: 16) {
-                    rawItem("HID buttons", String(format: "0x%04X", model.live.hidButtons))
-                    rawItem("LT / RT", "\(model.live.hidLT) / \(model.live.hidRT)")
-                    rawItem("Packets", "\(model.live.inputPackets)")
+                    rawItem("HID buttons", String(format: "0x%04X", liveStore.state.hidButtons))
+                    rawItem("LT / RT", "\(liveStore.state.hidLT) / \(liveStore.state.hidRT)")
+                    rawItem("Packets", "\(liveStore.state.inputPackets)")
                 }
             }
         }

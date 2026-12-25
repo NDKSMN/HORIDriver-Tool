@@ -41,6 +41,12 @@ enum SetupState: Equatable {
     case ready
 }
 
+/// Live driver state lives in its own observable store, so a new wheel sample
+/// only redraws the small views that show live data instead of the whole window.
+final class LiveStore: ObservableObject {
+    @Published var state: HORIState = .zero
+}
+
 final class AppModel: NSObject, ObservableObject {
     @Published var setupState: SetupState = .checking
     @Published var selectedTab: Tab = .remap {
@@ -52,7 +58,13 @@ final class AppModel: NSObject, ObservableObject {
     }
     @Published var config: HORIConfig = .default
     @Published var savedConfig: HORIConfig = .default
-    @Published var live: HORIState = .zero
+    let liveStore = LiveStore()
+    /// Live driver state. Kept in `liveStore` so views that do not show live
+    /// data are not redrawn on every wheel sample (20 times a second).
+    var live: HORIState {
+        get { liveStore.state }
+        set { if liveStore.state != newValue { liveStore.state = newValue } }
+    }
     @Published var logText: String = ""
     @Published var savedFlash = false
     @Published var copyFlash = false
@@ -144,9 +156,13 @@ final class AppModel: NSObject, ObservableObject {
     @objc private func tick() {
         tickCount += 1
         if isReady {
-            pollState()
-            if selectedTab == .logs && tickCount % 30 == 0 {
-                refreshLogs()
+            if selectedTab == .logs {
+                // The Logs tab shows no live values: poll the driver at 2 Hz so
+                // a disconnect is still noticed, and refresh the log text.
+                if tickCount % 10 == 0 { pollState() }
+                if tickCount % 30 == 0 { refreshLogs() }
+            } else {
+                pollState()
             }
         } else if tickCount % 10 == 0 {
             // Re-check every 0.5 s while waiting for the wheel or driver.
@@ -356,7 +372,8 @@ final class AppModel: NSObject, ObservableObject {
 
     private func pollState() {
         if demoMode {
-            live = demoLive()
+            let next = demoLive()
+            if next != live { live = next }
             noteConnectionChange()
             return
         }
@@ -376,8 +393,20 @@ final class AppModel: NSObject, ObservableObject {
             refreshSetup()
             return
         }
-        live = state
+        // Publish only when something the UI shows changed. `inputAgeMs`
+        // counts up on every poll; only the recent-input threshold matters,
+        // so an idle wheel does not redraw the window 20 times a second.
+        if !sameVisibleState(state, live) { live = state }
         noteConnectionChange()
+    }
+
+    private func sameVisibleState(_ a: HORIState, _ b: HORIState) -> Bool {
+        if a.hasRecentInput != b.hasRecentInput || a.hasEverHadInput != b.hasEverHadInput { return false }
+        var x = a
+        var y = b
+        x.inputAgeMs = 0
+        y.inputAgeMs = 0
+        return x == y
     }
 
     // MARK: Config editing
