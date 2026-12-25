@@ -317,6 +317,11 @@ SRC={src}
 DST={dst}
 {DIGEST_FN}
 if [ ! -d "$SRC" ]; then echo "kext source missing"; exit 16; fi
+# Refuse links and special files (a FIFO would block the copy) before copying.
+if [ -n "$(/usr/bin/find "$SRC" ! -type f ! -type d -print -quit 2>/dev/null)" ]; then
+    echo "The kext files contain links or special files. Nothing was installed." >&2
+    exit 17
+fi
 # Copy into a root-owned private folder first: hashing the user-writable
 # source directly leaves a window between the check and the copy below.
 TMP="$(/usr/bin/mktemp -d /private/tmp/horidriver-kext.XXXXXX)" || exit 16

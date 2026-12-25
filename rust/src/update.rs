@@ -463,15 +463,20 @@ fn make_install_script_for(staged_app: &std::path::Path, digest: &str) -> String
 set -u
 NEWAPP={new_app}
 APP={app}
-KEXT="$APP/Contents/Resources/HORIGIPWheel.kext"
 {DIGEST_FN}
 if [ ! -d "$NEWAPP" ]; then echo "staged app missing"; exit 20; fi
+# Refuse links and special files (a FIFO would block the copy) before copying.
+if [ -n "$(/usr/bin/find "$NEWAPP" ! -type f ! -type d -print -quit 2>/dev/null)" ]; then
+    echo "The staged update contains links or special files. Nothing was installed." >&2
+    exit 30
+fi
 # Copy the staged bundle into a root-owned private folder first.  The staging
 # folder is user-writable and hashing it directly leaves a window between the
 # check and the copy below.
 TMP="$(/usr/bin/mktemp -d /private/tmp/horidriver-update.XXXXXX)" || exit 19
 trap '/bin/rm -rf "$TMP"' EXIT
 SNAP="$TMP/app"
+KEXT="$SNAP/Contents/Resources/HORIGIPWheel.kext"
 /usr/bin/ditto "$NEWAPP" "$SNAP" || exit 19
 if [ -n "$(/usr/bin/find "$SNAP" ! -type f ! -type d -print -quit 2>/dev/null)" ]; then
     echo "The staged update contains links or special files. Nothing was installed." >&2
