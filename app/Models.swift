@@ -390,36 +390,72 @@ struct HORIState: Equatable {
 
     /// Raw physical state of a control (before remapping).
     func rawPressed(_ c: Control) -> Bool {
-        switch c {
-        case .guide: return guidePressed
-        case .brake: return rawBrake >= 512
-        case .gas: return rawGas >= 512
-        default: return c.gipBit != 0 && (gipButtons & c.gipBit) != 0
-        }
+        ControlRules.rawPressed(c, guide: guidePressed, gipButtons: gipButtons, rawBrake: rawBrake, rawGas: rawGas)
     }
 
     func rawLevel(_ c: Control) -> Double {
-        switch c {
-        case .brake: return min(1, max(0, Double(rawBrake) / 1023.0))
-        case .gas: return min(1, max(0, Double(rawGas) / 1023.0))
-        default: return rawPressed(c) ? 1 : 0
-        }
+        ControlRules.rawLevel(c, guide: guidePressed, gipButtons: gipButtons, rawBrake: rawBrake, rawGas: rawGas)
     }
 
     /// Final state sent to macOS (after remapping).
     func outputPressed(_ c: Control) -> Bool {
-        switch c {
-        case .brake: return hidLT >= 8
-        case .gas: return hidRT >= 8
-        default: return c.xboxBit != 0 && (hidButtons & c.xboxBit) != 0
-        }
+        ControlRules.outputPressed(c, hidButtons: hidButtons, hidLT: hidLT, hidRT: hidRT)
     }
 
     func outputLevel(_ c: Control) -> Double {
+        ControlRules.outputLevel(c, hidButtons: hidButtons, hidLT: hidLT, hidRT: hidRT)
+    }
+}
+
+/// Shared control thresholds for `HORIState` and the SwiftUI `LiveStore`.
+/// The inputs are autoclosures so each caller only reads the fields its
+/// control needs; this keeps per-field Observation tracking narrow.
+enum ControlRules {
+    static func rawPressed(_ c: Control,
+                           guide: @autoclosure () -> Bool,
+                           gipButtons: @autoclosure () -> UInt16,
+                           rawBrake: @autoclosure () -> UInt16,
+                           rawGas: @autoclosure () -> UInt16) -> Bool {
         switch c {
-        case .brake: return min(1, max(0, Double(hidLT) / 255.0))
-        case .gas: return min(1, max(0, Double(hidRT) / 255.0))
-        default: return outputPressed(c) ? 1 : 0
+        case .guide: return guide()
+        case .brake: return rawBrake() >= 512
+        case .gas: return rawGas() >= 512
+        default: return c.gipBit != 0 && (gipButtons() & c.gipBit) != 0
+        }
+    }
+
+    static func rawLevel(_ c: Control,
+                         guide: @autoclosure () -> Bool,
+                         gipButtons: @autoclosure () -> UInt16,
+                         rawBrake: @autoclosure () -> UInt16,
+                         rawGas: @autoclosure () -> UInt16) -> Double {
+        switch c {
+        case .brake: return min(1, max(0, Double(rawBrake()) / 1023.0))
+        case .gas: return min(1, max(0, Double(rawGas()) / 1023.0))
+        default: return rawPressed(c, guide: guide(), gipButtons: gipButtons(),
+                                  rawBrake: rawBrake(), rawGas: rawGas()) ? 1 : 0
+        }
+    }
+
+    static func outputPressed(_ c: Control,
+                              hidButtons: @autoclosure () -> UInt16,
+                              hidLT: @autoclosure () -> UInt8,
+                              hidRT: @autoclosure () -> UInt8) -> Bool {
+        switch c {
+        case .brake: return hidLT() >= 8
+        case .gas: return hidRT() >= 8
+        default: return c.xboxBit != 0 && (hidButtons() & c.xboxBit) != 0
+        }
+    }
+
+    static func outputLevel(_ c: Control,
+                            hidButtons: @autoclosure () -> UInt16,
+                            hidLT: @autoclosure () -> UInt8,
+                            hidRT: @autoclosure () -> UInt8) -> Double {
+        switch c {
+        case .brake: return min(1, max(0, Double(hidLT()) / 255.0))
+        case .gas: return min(1, max(0, Double(hidRT()) / 255.0))
+        default: return outputPressed(c, hidButtons: hidButtons(), hidLT: hidLT(), hidRT: hidRT()) ? 1 : 0
         }
     }
 }

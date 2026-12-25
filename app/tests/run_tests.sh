@@ -10,5 +10,6 @@ unset HORIDRIVER_UPDATE_FEED || true
 swiftc -swift-version 5 -target x86_64-apple-macos14.0 \
   -framework AppKit -framework IOKit -framework Foundation \
   -o "$SCRATCH/swift_tests" \
-  tests/main.swift Models.swift AppLog.swift DriverClient.swift UpdateChecker.swift
+  tests/main.swift Models.swift AppLog.swift DriverClient.swift UpdateChecker.swift \
+  BackgroundAgent.swift AppModel.swift
 "$SCRATCH/swift_tests" "$SCRATCH"

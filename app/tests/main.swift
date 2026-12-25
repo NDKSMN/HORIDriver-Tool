@@ -323,6 +323,42 @@ test("live state blob decodes and computes pressed states and levels") {
     expect(HORIState.decode(bad) == nil, "wrong state magic rejected")
 }
 
+test("live store copies state, round-trips, and matches HORIState control rules") {
+    let store = LiveStore()
+    func sample(brake: UInt16, gas: UInt16, lt: UInt8, rt: UInt8, guide: Bool, gip: UInt16, hid: UInt16) -> HORIState {
+        HORIState(active: true, inputAgeMs: 50, inputPackets: 7, gipButtons: gip,
+                  rawSteer: -1234, rawLY: 1, rawRX: 2, rawRY: 3, rawBrake: brake, rawGas: gas,
+                  guidePressed: guide, hidButtons: hid, hidLT: lt, hidRT: rt,
+                  outLX: 1234, outLY: 4, outRX: 5, outRY: 6, configGeneration: 42, remapActive: true)
+    }
+    let cases = [
+        sample(brake: 512, gas: 511, lt: 8, rt: 7, guide: true, gip: 0x0010, hid: 0x1000),
+        sample(brake: 511, gas: 1023, lt: 7, rt: 255, guide: false, gip: 0xFFFF, hid: 0xFFFF),
+        HORIState.zero
+    ]
+    for s in cases {
+        store.apply(s)
+        expect(store.state == s, "state round-trips through apply")
+        expect(store.hasRecentInput == s.hasRecentInput && store.hasEverHadInput == s.hasEverHadInput, "input flags copy")
+        for c in Control.allCases {
+            expect(store.rawPressed(c) == s.rawPressed(c), "rawPressed parity for \(c)")
+            expect(store.rawLevel(c) == s.rawLevel(c), "rawLevel parity for \(c)")
+            expect(store.outputPressed(c) == s.outputPressed(c), "outputPressed parity for \(c)")
+            expect(store.outputLevel(c) == s.outputLevel(c), "outputLevel parity for \(c)")
+        }
+    }
+    expect(store.active == false && store.rawSteer == 0 && store.outLX == 0, "zero state clears fields")
+    expect(store.rawPressed(.a) == false && store.rawLevel(.brake) == 0 && store.outputLevel(.brake) == 0, "zero state helpers")
+
+    // Exact thresholds used by both editions.
+    store.apply(sample(brake: 512, gas: 511, lt: 8, rt: 7, guide: true, gip: 0x0010, hid: 0x1000))
+    expect(store.rawPressed(.brake) && !store.rawPressed(.gas), "raw pedal threshold at 512")
+    expect(store.rawLevel(.brake) > 0.5 && store.rawLevel(.gas) < 0.5, "raw pedal levels")
+    expect(store.outputPressed(.brake) && !store.outputPressed(.gas), "output pedal threshold at 8")
+    expect(store.outputLevel(.brake) > 0.03 && store.outputLevel(.gas) > 0 && store.outputLevel(.gas) < 0.03, "output pedal levels")
+    expect(store.rawPressed(.guide), "guide state")
+}
+
 // MARK: - Versions and release feed
 
 test("version normalize and numeric compare") {
