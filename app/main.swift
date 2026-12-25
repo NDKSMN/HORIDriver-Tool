@@ -56,7 +56,7 @@ if arguments.contains("--background-agent") {
         print("stage failed: \(error)")
         exit(1)
     }
-    print("staged \(UpdateChecker.stagedVersion() ?? "?") at \(UpdateChecker.stagedAppURL.path)")
+    print("staged \(UpdateChecker.stagedVersion() ?? "?")")
     exit(0)
 } else if arguments.contains("--apply-config") {
     AppLog.setup()

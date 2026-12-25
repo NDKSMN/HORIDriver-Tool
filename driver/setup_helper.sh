@@ -20,20 +20,37 @@ DIR="/Library/Application Support/HORIGIPWheel"
 HELPER="$DIR/horigipwheel-helper.sh"
 CONFIG="$DIR/wheel_config"
 
+# Refuse a symlink or an existing directory that is not root-owned and
+# read-only for group and others BEFORE anything is copied into it.
+if [ -L "$DIR" ]; then
+    echo "unsafe helper directory $DIR (symbolic link); not installing the helper" >&2
+    exit 1
+fi
+if [ -e "$DIR" ]; then
+    OWNER="$(/usr/bin/stat -f '%u:%g:%Sp' "$DIR" 2>/dev/null)"
+    if [ "$OWNER" != "0:0:drwxr-xr-x" ]; then
+        echo "unsafe helper directory $DIR ($OWNER); not installing the helper" >&2
+        exit 1
+    fi
+fi
+
 # Stop any old copy first (including one that used /usr/local/libexec).
-launchctl bootout system/com.local.horigipwheel 2>/dev/null || true
-sleep 1
-/bin/rm -f /usr/local/libexec/horigipwheel-helper.sh /usr/local/libexec/wheel_config
+/bin/launchctl bootout system/com.local.horigipwheel 2>/dev/null || true
+/bin/sleep 1
+# /usr/local/libexec can be user-writable: only remove our two old files when
+# it is a real directory, never through a symbolic link.
+if [ -d /usr/local/libexec ] && [ ! -L /usr/local/libexec ]; then
+    /bin/rm -f /usr/local/libexec/horigipwheel-helper.sh /usr/local/libexec/wheel_config
+fi
 
 /usr/bin/install -d -o root -g wheel -m 755 "$DIR" || exit 1
 /usr/bin/install -o root -g wheel -m 755 "$HERE/daemon/horigipwheel-helper.sh" "$HELPER" || exit 1
 /usr/bin/install -o root -g wheel -m 755 "$HERE/helper/wheel_config" "$CONFIG" || exit 1
 /usr/bin/install -o root -g wheel -m 644 "$HERE/daemon/com.local.horigipwheel.plist" "$PLIST" || exit 1
 
-# Refuse to start if the directory or the binaries are not root-owned and
-# read-only for group and others.
+# Check again after the copy.
 OWNER="$(/usr/bin/stat -f '%u:%g:%Sp' "$DIR" 2>/dev/null)"
-if [ "$OWNER" != "0:0:drwxr-xr-x" ]; then
+if [ -L "$DIR" ] || [ "$OWNER" != "0:0:drwxr-xr-x" ]; then
     echo "unsafe helper directory $DIR ($OWNER); not starting the helper" >&2
     exit 1
 fi
@@ -44,11 +61,16 @@ for f in "$HELPER" "$CONFIG"; do
         *) echo "unsafe helper file $f ($OWNER); not starting the helper" >&2; exit 1 ;;
     esac
 done
+OWNER="$(/usr/bin/stat -f '%u:%g:%Sp' "$PLIST" 2>/dev/null)"
+if [ "$OWNER" != "0:0:-rw-r--r--" ]; then
+    echo "unsafe helper plist $PLIST ($OWNER); not starting the helper" >&2
+    exit 1
+fi
 
 echo "=== (re)start helper service ==="
-launchctl enable system/com.local.horigipwheel 2>&1 || true
-launchctl bootstrap system "$PLIST" 2>&1
-sleep 1
-launchctl print system/com.local.horigipwheel 2>&1 | grep -E 'state =|path =|program =' | head -5
+/bin/launchctl enable system/com.local.horigipwheel 2>&1 || true
+/bin/launchctl bootstrap system "$PLIST" 2>&1
+/bin/sleep 1
+/bin/launchctl print system/com.local.horigipwheel 2>&1 | /usr/bin/grep -E 'state =|path =|program =' | /usr/bin/head -5
 echo "=== log ==="
-tail -5 /var/log/horigipwheel.log 2>/dev/null || true
+/usr/bin/tail -5 /var/log/horigipwheel.log 2>/dev/null || true

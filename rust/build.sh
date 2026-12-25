@@ -32,7 +32,7 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
 export PATH="$HOME/.cargo/bin:$PATH"
-cargo build --release
+cargo build --release --locked
 cp "target/release/$EXE" "$APP/Contents/MacOS/$EXE"
 
 # Same Info.plist base as the SwiftUI edition (same app name, bundle id,

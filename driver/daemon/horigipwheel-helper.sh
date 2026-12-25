@@ -23,11 +23,11 @@ i=0
 while true; do
     if [ $((i % 10)) -eq 0 ]; then
         if ! /usr/bin/kmutil showloaded 2>/dev/null | /usr/bin/grep -q 'com.local.HORIGIPWheel'; then
-            echo "$(date '+%Y-%m-%d %H:%M:%S') loading kext" >> "$LOG"
+            echo "$(/bin/date '+%Y-%m-%d %H:%M:%S') loading kext" >> "$LOG"
             /usr/bin/kmutil load -z -p "$KEXT" >> "$LOG" 2>&1
         fi
     fi
     run_config
     i=$((i + 1))
-    sleep 2
+    /bin/sleep 2
 done

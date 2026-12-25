@@ -45,6 +45,18 @@ enum UpdateChecker {
     static let installedAppPath = "/Applications/HORIDriver Tool.app"
     static let successMessage = "New updates are installed successfully! Please restart for changes to take effect."
 
+    /// Ephemeral session: no cookies, no cache and no stored credentials.
+    private static let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
+        config.urlCache = nil
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.timeoutIntervalForRequest = 60
+        config.timeoutIntervalForResource = 600
+        return URLSession(configuration: config)
+    }()
+
     static var supportDir: URL {
         // HORIDRIVER_SUPPORT_DIR lets tests use an isolated state folder.
         if let override = ProcessInfo.processInfo.environment["HORIDRIVER_SUPPORT_DIR"], !override.isEmpty {
@@ -146,19 +158,31 @@ enum UpdateChecker {
     // MARK: GitHub release feed
 
     static func parseRelease(_ data: Data) -> ReleaseInfo? {
-        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        // A saved feed may start with a UTF-8 byte order mark; strip it like
+        // the Rust edition does, or JSONSerialization rejects the file.
+        let payload = data.starts(with: [0xEF, 0xBB, 0xBF]) ? Data(data.dropFirst(3)) : data
+        guard let json = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
               let tag = json["tag_name"] as? String else { return nil }
         let version = normalize(tag)
         guard !version.isEmpty else { return nil }
         let assets = json["assets"] as? [[String: Any]] ?? []
         var chosen: [String: Any]?
+        // The exact SwiftUI asset name wins over look-alike names, so a decoy
+        // that only shares a prefix cannot win.
+        let exact = "horidrivertool-\(version).zip"
+        for asset in assets where (asset["name"] as? String ?? "").lowercased() == exact {
+            chosen = asset
+            break
+        }
         // Only the SwiftUI package: the Rust edition ships as a separate
         // asset (name contains "rust") and updates itself.
-        for asset in assets {
-            let name = (asset["name"] as? String ?? "").lowercased()
-            if name.hasSuffix(".zip") && (name.contains("horidriver") || name.contains("tool")) && !name.contains("kext") && !name.contains("rust") {
-                chosen = asset
-                break
+        if chosen == nil {
+            for asset in assets {
+                let name = (asset["name"] as? String ?? "").lowercased()
+                if name.hasSuffix(".zip") && (name.contains("horidriver") || name.contains("tool")) && !name.contains("kext") && !name.contains("rust") {
+                    chosen = asset
+                    break
+                }
             }
         }
         if chosen == nil {
@@ -195,7 +219,7 @@ enum UpdateChecker {
         let semaphore = DispatchSemaphore(value: 0)
         let lock = NSLock()
         var result: ReleaseInfo?
-        let task = URLSession.shared.dataTask(with: request) { data, response, _ in
+        let task = session.dataTask(with: request) { data, response, _ in
             defer { semaphore.signal() }
             guard let data = data,
                   let http = response as? HTTPURLResponse,
@@ -231,7 +255,7 @@ enum UpdateChecker {
         // update in place.
         clearStaging()
         guard let assetURL = release.assetURL else { return "the release has no .zip asset" }
-        AppLog.log("Downloading update \(release.version) from \(assetURL.absoluteString)", source: "agent")
+        AppLog.log("Downloading update \(release.version) from \(release.assetName ?? assetURL.lastPathComponent)", source: "agent")
         do {
             try FileManager.default.createDirectory(at: stagingDir, withIntermediateDirectories: true)
         } catch {
@@ -268,7 +292,7 @@ enum UpdateChecker {
                 downloadError = message
                 lock.unlock()
             }
-            let task = URLSession.shared.downloadTask(with: assetURL) { tempURL, response, error in
+            let task = session.downloadTask(with: assetURL) { tempURL, response, error in
                 defer { semaphore.signal() }
                 if let error = error {
                     fail(error.localizedDescription)
@@ -595,7 +619,8 @@ enum UpdateChecker {
             AppLog.log("Staged update digest is missing; download the update again", source: "agent")
             return false
         }
-        let scriptPath = NSTemporaryDirectory() + "horidriver_update_\(getpid())_\(UUID().uuidString).sh"
+        let scriptPath = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("horidriver_update_\(getpid())_\(UUID().uuidString).sh").path
         do {
             try writePrivateScript(makeInstallScript(), to: scriptPath)
         } catch {
@@ -645,9 +670,13 @@ enum UpdateAgent {
         }
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
-        let out = String(decoding: data, as: UTF8.self)
-        // A timed-out dialog is no answer even if the text also names the
-        // default button: `gave up:true` must never trigger a restart.
+        return dialogAnswer(String(decoding: data, as: UTF8.self))
+    }
+
+    /// Button text from a `display dialog` result.  A dialog that timed out
+    /// is no answer even when the text also names the default button
+    /// (`gave up:true`): that must never trigger a restart.
+    static func dialogAnswer(_ out: String) -> String? {
         guard !out.contains("gave up:true") else { return nil }
         guard let range = out.range(of: "button returned:") else { return nil }
         let tail = out[range.upperBound...]

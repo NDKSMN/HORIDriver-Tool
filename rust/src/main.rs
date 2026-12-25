@@ -72,11 +72,7 @@ fn main() {
             println!("stage failed: {}", e);
             exit(1);
         }
-        println!(
-            "staged {} at {}",
-            update::staged_version().unwrap_or_else(|| "?".into()),
-            update::staged_app_url().display()
-        );
+        println!("staged {}", update::staged_version().unwrap_or_else(|| "?".into()));
         exit(0);
     } else if args.iter().any(|a| a == "--apply-config") {
         store::setup_log();

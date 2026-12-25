@@ -644,9 +644,10 @@ final class AppModel: NSObject, ObservableObject {
     // MARK: Install / restart
 
     func installDriver() {
-        guard !busyInstalling else { return }
+        // Demo mode is a preview only: it must never start a real install.
+        guard !busyInstalling, !demoMode else { return }
         let source = DriverInstall.installSource()
-        AppLog.log("Installing driver (source: \(source ?? "not found"))")
+        AppLog.log("Installing bundled driver")
         guard let source = source else {
             alertMessage = "HORIGIPWheel.kext was not found inside the app."
             return
@@ -666,7 +667,7 @@ final class AppModel: NSObject, ObservableObject {
                     AppLog.log("Install failed: \(error)")
                     self.alertMessage = "Install failed: \(error)"
                 } else {
-                    AppLog.log("Driver installed from \(source)")
+                    AppLog.log("Driver installed")
                 }
                 self.setupState = .checking
                 self.refreshSetup()
@@ -675,6 +676,8 @@ final class AppModel: NSObject, ObservableObject {
     }
 
     func restartMac() {
+        // Demo mode is a preview only: it must never ask to restart the Mac.
+        guard !demoMode else { return }
         AppLog.log("Restart requested from app")
         let script = "do shell script \"(sleep 1; /sbin/shutdown -r now) >/dev/null 2>&1 &\" with administrator privileges"
         DispatchQueue.global().async {

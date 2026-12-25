@@ -7,7 +7,12 @@ import Foundation
 // these tests write (config, logs, update state, staging) stays in scratch.
 
 let scratchRoot = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : NSTemporaryDirectory()
-let supportDir = ProcessInfo.processInfo.environment["HORIDRIVER_SUPPORT_DIR"] ?? scratchRoot
+// Never touch the real config, log, update state or staging folder: the
+// runner must point HORIDRIVER_SUPPORT_DIR at a throw-away folder.
+guard let supportDir = ProcessInfo.processInfo.environment["HORIDRIVER_SUPPORT_DIR"], !supportDir.isEmpty else {
+    print("refusing to run: HORIDRIVER_SUPPORT_DIR is not set (use app/tests/run_tests.sh)")
+    exit(2)
+}
 
 var checksPassed = 0
 var checksFailed = 0
@@ -414,6 +419,24 @@ test("default update feed is HTTPS GitHub only") {
     expect(UpdateConfig.isConfigured, "update config is enabled")
 }
 
+test("release feed strips a BOM and prefers the exact SwiftUI asset name") {
+    let json: [String: Any] = [
+        "tag_name": "v1.0.2",
+        "assets": [
+            ["name": "HORIDriverTool-1.0.2-rc.zip", "browser_download_url": "https://example.com/decoy.zip"],
+            ["name": "HORIDriverTool_Rust.zip", "browser_download_url": "https://example.com/rust.zip"],
+            ["name": "HORIDriverTool-1.0.2.zip", "browser_download_url": "https://example.com/real.zip"],
+        ],
+    ]
+    var withBOM = Data([0xEF, 0xBB, 0xBF])
+    withBOM.append((try? JSONSerialization.data(withJSONObject: json)) ?? Data())
+    let r = UpdateChecker.parseRelease(withBOM)
+    expect(r != nil, "feed with a UTF-8 BOM parses")
+    expect(r?.version == "1.0.2", "BOM feed version")
+    expect(r?.assetName == "HORIDriverTool-1.0.2.zip", "exact release zip wins over a look-alike listed first")
+    expect(r?.assetURL?.absoluteString == "https://example.com/real.zip", "exact asset URL")
+}
+
 // MARK: - Digest and install script
 
 test("shell digest matches the embedded digest function") {
@@ -475,6 +498,43 @@ test("install script embeds the stored digest, checks it first and is valid shel
     writeFile(scriptURL, noDigest)
     expect(runShell("/bin/bash", ["-n", scriptURL.path]).status == 0, "no-digest script is still valid shell")
     UpdateChecker.clearStaging()
+}
+
+test("private script writer is exclusive and owner-only") {
+    let dir = scratchDir("private-script")
+    let path = dir.appendingPathComponent("install.sh").path
+    do {
+        try UpdateChecker.writePrivateScript("#!/bin/bash\necho ok\n", to: path)
+        expect(true, "new private script is written")
+    } catch {
+        expect(false, "writePrivateScript threw: \(error)")
+    }
+    let attrs = try? FileManager.default.attributesOfItem(atPath: path)
+    let perms = (attrs?[.posixPermissions] as? NSNumber)?.intValue ?? 0
+    expect(perms == 0o700, "script permissions are 0700")
+    expect((try? String(contentsOfFile: path, encoding: .utf8)) == "#!/bin/bash\necho ok\n", "script content written")
+    var threw = false
+    do { try UpdateChecker.writePrivateScript("evil", to: path) } catch { threw = true }
+    expect(threw, "existing file is never overwritten")
+    expect((try? String(contentsOfFile: path, encoding: .utf8)) == "#!/bin/bash\necho ok\n", "existing content unchanged")
+    let linkPath = dir.appendingPathComponent("link.sh").path
+    let targetURL = dir.appendingPathComponent("target.txt")
+    writeFile(targetURL, "keep")
+    try? FileManager.default.createSymbolicLink(atPath: linkPath, withDestinationPath: targetURL.path)
+    var linkThrew = false
+    do { try UpdateChecker.writePrivateScript("evil", to: linkPath) } catch { linkThrew = true }
+    expect(linkThrew, "symlink at the script path is refused")
+    expect((try? String(contentsOfFile: targetURL.path, encoding: .utf8)) == "keep", "symlink target untouched")
+}
+
+test("dialog parsing treats a timed-out dialog as no answer") {
+    expect(UpdateAgent.dialogAnswer("button returned:Later") == "Later", "plain button")
+    expect(UpdateAgent.dialogAnswer("button returned:Restart Now, gave up:false") == "Restart Now", "default button with comma")
+    expect(UpdateAgent.dialogAnswer("button returned:Restart Now, gave up:true") == nil, "timed-out dialog is no answer")
+    expect(UpdateAgent.dialogAnswer("gave up:true") == nil, "timeout only")
+    expect(UpdateAgent.dialogAnswer("button returned:") == nil, "empty button")
+    expect(UpdateAgent.dialogAnswer("") == nil, "empty output")
+    expect(UpdateAgent.dialogAnswer("button returned: OK ") == "OK", "button text is trimmed")
 }
 
 test("shell and AppleScript quoting round-trip") {

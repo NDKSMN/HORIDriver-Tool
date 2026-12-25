@@ -447,7 +447,7 @@ HORIGIPWeelMacDriver/
 <details>
 <summary><b>Is it safe to remove the driver?</b></summary>
 
-Yes. Delete `/Library/Extensions/HORIGIPWheel.kext`, delete `~/Library/Application Support/HORIDriverTool/`, and remove `~/Library/LaunchAgents/com.local.horidrivertool.agent.plist`. If you installed the optional boot helper, also unload and remove `/Library/LaunchDaemons/com.local.horigipwheel.plist` and delete `/Library/Application Support/HORIGIPWheel/` (older installs had files in `/usr/local/libexec`). Then restart your Mac. Uninstalling the app does not delete the kext by itself.
+Yes. First stop the background worker with `launchctl bootout gui/$(id -u)/com.local.horidrivertool.agent 2>/dev/null || true`. Then delete `/Library/Extensions/HORIGIPWheel.kext`, delete `~/Library/Application Support/HORIDriverTool/`, and remove `~/Library/LaunchAgents/com.local.horidrivertool.agent.plist`. If you installed the optional boot helper, also unload and remove `/Library/LaunchDaemons/com.local.horigipwheel.plist` and delete `/Library/Application Support/HORIGIPWheel/` (older installs had files in `/usr/local/libexec`). Then restart your Mac. Uninstalling the app does not delete the kext by itself.
 </details>
 
 <details>
