@@ -22,8 +22,12 @@ sudo bash ../setup_helper.sh
 ```
 
 The helper files go to a root-owned folder that other users cannot write:
-`/Library/Application Support/HORIGIPWheel/`. If an older install put them in
-`/usr/local/libexec`, the script removes those copies and restarts the service.
+`/Library/Application Support/HORIGIPWheel/`, and the LaunchDaemon plist goes to
+`/Library/LaunchDaemons/com.local.horigipwheel.plist`. The script stops with an
+error if `wheel_config` is missing, or if the helper folder or the plist is not
+root-owned. It only writes to a real root-owned helper folder, never through a
+symbolic link. If an older install put files in `/usr/local/libexec`, the script
+removes those copies and restarts the service.
 
 If `wheel_config` links a non-system library (for example Homebrew `libusb`
 from a user-writable folder), the installer copies that library into the

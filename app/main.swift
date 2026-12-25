@@ -47,6 +47,8 @@ if arguments.contains("--background-agent") {
     print("current=\(UpdateChecker.currentVersion) latest=\(release?.version ?? "none") newer=\(newer) asset=\(release?.assetName.map { AppLog.logSafe($0) } ?? "none") kext=\(kext ?? "none") kextNewer=\(kextNewer)")
     exit(release == nil ? 1 : 0)
 } else if arguments.contains("--stage-update") {
+    // Tighten an old log file and write clean log lines while staging.
+    AppLog.setup()
     guard let release = UpdateChecker.fetchLatestRelease() else {
         print("could not read release feed")
         exit(1)
