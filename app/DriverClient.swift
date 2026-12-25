@@ -267,12 +267,23 @@ enum DriverInstall {
 
     /// Run the privileged install.  Returns nil on success, or an error text.
     static func install(source: String) -> String? {
+        // The kext source can sit in a user-writable place: hash it now and
+        // make the root script check again before it copies anything.
+        guard let digest = UpdateChecker.treeDigest(source) else {
+            return "could not read the kext files"
+        }
         let scriptPath = NSTemporaryDirectory() + "horidriver_install_\(getpid())_\(UUID().uuidString).sh"
         let script = """
         #!/bin/bash
         set -u
         SRC=\(shellQuote(source))
         DST=\(shellQuote(installedPath))
+        \(UpdateChecker.treeDigestFunction)
+        GOT="$(digest_tree "$SRC")"
+        if [ -z "\(digest)" ] || [ "$GOT" != "\(digest)" ]; then
+            echo "The kext files changed after they were checked. Nothing was installed." >&2
+            exit 15
+        fi
         rm -rf "$DST" || exit 10
         cp -R "$SRC" "$DST" || exit 11
         chown -R root:wheel "$DST" || exit 12

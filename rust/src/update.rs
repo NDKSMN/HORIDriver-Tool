@@ -401,14 +401,28 @@ pub fn staged_version() -> Option<String> {
 /// this succeeds and restarts only if the user clicks "Restart Now".
 /// Run as root through osascript.
 pub fn make_install_script() -> String {
-    let new_app = staged_app_url().to_string_lossy().into_owned();
+    make_install_script_for(&staged_app_url())
+}
+
+/// Same script for a given staged app path.  The digest of the staged app is
+/// re-checked as root before anything is stopped or copied: the staging
+/// folder is user-writable and could be swapped while the prompt is open.
+fn make_install_script_for(staged_app: &std::path::Path) -> String {
+    let new_app = staged_app.to_string_lossy().into_owned();
+    let digest = store::tree_digest(staged_app).unwrap_or_default();
     format!(
         r#"#!/bin/bash
 set -u
 NEWAPP={new_app}
 APP={app}
 KEXT="$APP/Contents/Resources/HORIGIPWheel.kext"
+{DIGEST_FN}
 if [ ! -d "$NEWAPP" ]; then echo "staged app missing"; exit 20; fi
+GOT="$(digest_tree "$NEWAPP")"
+if [ -z "{digest}" ] || [ "$GOT" != "{digest}" ]; then
+    echo "The staged update changed after it was checked. Nothing was installed." >&2
+    exit 29
+fi
 # Stop the window app so the bundle can be replaced.  Keep the
 # background agent (--background-agent) alive: it shows the message.
 for pid in $(/usr/bin/pgrep -x HORIDriverTool 2>/dev/null); do
@@ -436,7 +450,9 @@ exit 0
 "#,
         new_app = shell_quote(&new_app),
         app = shell_quote(INSTALLED_APP_PATH),
-        staging = shell_quote(&store::staging_dir().to_string_lossy())
+        staging = shell_quote(&store::staging_dir().to_string_lossy()),
+        digest = digest,
+        DIGEST_FN = store::tree_digest_function()
     )
 }
 
@@ -482,6 +498,11 @@ fn run_osascript_timeout(script: &str, timeout_secs: u64) -> (i32, String) {
 /// Install the staged app + kext through one admin prompt.  Returns true
 /// only when the script finished and printed "install-ok".
 pub fn install_staged() -> bool {
+    // Hash first: a missing or unreadable staged app fails before any prompt.
+    if store::tree_digest(&staged_app_url()).is_none() {
+        store::agent_log("Could not read the staged update files");
+        return false;
+    }
     // Unpredictable name and O_EXCL creation: never follow a pre-made link.
     let script = make_install_script();
     let mut chosen: Option<PathBuf> = None;
@@ -736,6 +757,71 @@ mod tests {
         fs::remove_file(app.join("Contents/MacOS/Tool")).unwrap();
         symlink(&victim, app.join("Contents/MacOS/Tool")).unwrap();
         assert!(tree_has_link(&app));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn tree_digest_tracks_content_paths_and_files() {
+        let dir = std::env::temp_dir().join(format!("hori-digest-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("a/b")).unwrap();
+        assert_eq!(store::tree_digest(&dir.join("missing")), None);
+        fs::write(dir.join("a/one.txt"), b"one").unwrap();
+        fs::write(dir.join("a/b/two.txt"), b"two").unwrap();
+        let d1 = store::tree_digest(&dir).expect("digest");
+        assert_eq!(d1.len(), 64);
+        // Same tree gives the same digest; content, files and names change it.
+        assert_eq!(store::tree_digest(&dir), Some(d1.clone()));
+        fs::write(dir.join("a/one.txt"), b"ONE").unwrap();
+        assert_ne!(store::tree_digest(&dir), Some(d1.clone()));
+        fs::write(dir.join("a/one.txt"), b"one").unwrap();
+        assert_eq!(store::tree_digest(&dir), Some(d1.clone()));
+        fs::write(dir.join("a/b/three.txt"), b"x").unwrap();
+        assert_ne!(store::tree_digest(&dir), Some(d1.clone()));
+        fs::remove_file(dir.join("a/b/three.txt")).unwrap();
+        fs::rename(dir.join("a/one.txt"), dir.join("a/renamed.txt")).unwrap();
+        assert_ne!(store::tree_digest(&dir), Some(d1));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn install_script_rechecks_staged_digest_before_stopping_the_app() {
+        let base = std::env::temp_dir().join(format!(
+            "hori-install-digest-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let app = base.join("HORIDriver Tool.app");
+        fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
+        fs::write(app.join("Contents/MacOS/Tool"), b"v1").unwrap();
+        let digest = store::tree_digest(&app).expect("digest");
+        let script = make_install_script_for(&app);
+        assert!(script.contains(&digest));
+        assert!(script.contains("GOT=\"$(digest_tree \"$NEWAPP\")\""));
+        assert!(script.contains("exit 29"));
+        let check = script.find("digest_tree \"$NEWAPP\"").unwrap();
+        let stop = script.find("pgrep -x HORIDriverTool").unwrap();
+        let copy = script.find("ditto \"$NEWAPP\"").unwrap();
+        assert!(check < stop && check < copy, "digest check runs first");
+        // The shell function embedded in the script prints the same digest
+        // that tree_digest computed before the prompt.
+        let fn_out = std::process::Command::new("/bin/bash")
+            .arg("-c")
+            .arg(format!("{}\ndigest_tree \"$1\"", store::tree_digest_function()))
+            .arg("bash")
+            .arg(&app)
+            .output()
+            .unwrap();
+        assert!(fn_out.status.success());
+        assert_eq!(String::from_utf8_lossy(&fn_out.stdout).trim(), digest);
+        // Editing the staged app changes the digest the next script expects.
+        fs::write(app.join("Contents/MacOS/Tool"), b"v2").unwrap();
+        let script2 = make_install_script_for(&app);
+        assert!(!script2.contains(&digest));
+        assert!(script2.contains(&store::tree_digest(&app).unwrap()));
         let _ = fs::remove_dir_all(&base);
     }
 
