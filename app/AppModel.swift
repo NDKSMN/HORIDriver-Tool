@@ -293,7 +293,7 @@ final class AppModel: NSObject, ObservableObject {
 
     func checkAgain() {
         lastInstallCheck = .distantPast
-        if !isReady { setupState = .checking }
+        if !isReady && !busyInstalling { setupState = .checking }
         if installCheckInFlight {
             // One worker is already running kmutil; let it finish and start one
             // fresh check after it instead of stacking a worker per click.
@@ -513,8 +513,11 @@ final class AppModel: NSObject, ObservableObject {
 
     func clearDriverLog() {
         if demoMode { return }
-        _ = client.clearLog()
-        AppLog.log("Driver log cleared")
+        if client.clearLog() {
+            AppLog.log("Driver log cleared")
+        } else {
+            AppLog.log("Could not clear the driver log: \(client.lastError)")
+        }
         refreshLogs()
     }
 
@@ -532,7 +535,7 @@ final class AppModel: NSObject, ObservableObject {
 
         var hidButtons: UInt16 = 0
         let srcBits = gipToDemoBits(gip)
-        for c in Control.allCases where !c.isPedal && !c.isPedal {
+        for c in Control.allCases where !c.isPedal {
             let idx = c.rawValue
             guard idx < srcBits.count, srcBits[idx] else { continue }
             let dst = config.remap[idx]

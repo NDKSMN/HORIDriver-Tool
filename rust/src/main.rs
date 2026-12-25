@@ -17,6 +17,24 @@ use std::process::exit;
 fn main() {
     let args: Vec<String> = std::env::args().collect();
 
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        print_usage();
+        exit(0);
+    } else if args.iter().any(|a| a == "--version") {
+        println!("HORIDriver Tool {} (Rust edition)", update::current_version());
+        exit(0);
+    }
+    // Refuse unknown --options before a GUI start (the GUI can install the
+    // kext with an admin prompt).  Single-dash args are left to the system.
+    const KNOWN: &[&str] = &[
+        "--background-agent", "--check-updates", "--stage-update", "--apply-config",
+        "--demo", "--skip-setup", "--tab",
+    ];
+    if let Some(bad) = args.iter().skip(1).find(|a| a.starts_with("--") && !KNOWN.contains(&a.as_str())) {
+        eprintln!("unknown option: {}\nRun with --help for usage.", bad);
+        exit(2);
+    }
+
     if args.iter().any(|a| a == "--background-agent") {
         agent::run_background_agent();
     } else if args.iter().any(|a| a == "--check-updates") {
@@ -39,7 +57,7 @@ fn main() {
             kext.unwrap_or_else(|| "none".into()),
             kext_newer
         );
-        exit(0);
+        exit(if release.is_some() { 0 } else { 1 });
     } else if args.iter().any(|a| a == "--stage-update") {
         let release = match update::fetch_latest_release() {
             Some(r) => r,
@@ -76,4 +94,20 @@ fn main() {
         eprintln!("could not start the window: {}", e);
         exit(1);
     }
+}
+
+fn print_usage() {
+    println!(
+        "HORIDriver Tool {} (Rust edition)\n\n\
+         Usage: HORIDriverTool [options]\n  \
+         --demo            Start with simulated wheel data (no driver needed)\n  \
+         --skip-setup      Skip the setup screen\n  \
+         --tab <name>      Open on a tab: remap, sensitivity, test, logs\n  \
+         --check-updates   Print the latest release info and exit\n  \
+         --stage-update    Download and stage the latest release and exit\n  \
+         --apply-config    Apply the saved settings once and exit\n  \
+         --help            Show this help\n  \
+         --version         Show the version",
+        update::current_version()
+    );
 }

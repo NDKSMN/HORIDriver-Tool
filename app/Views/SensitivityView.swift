@@ -81,6 +81,7 @@ struct SensitivityView: View {
                             VStack(alignment: .leading, spacing: 9) {
                                 Slider(value: rangeBinding, in: 90...1080, step: 15)
                                     .tint(Color.horiAccent)
+                                    .accessibilityLabel("Steering range")
                                 HStack(spacing: 6) {
                                     ForEach(presets, id: \.self) { deg in
                                         Button {
@@ -115,6 +116,7 @@ struct SensitivityView: View {
                         ) {
                             Slider(value: sensitivityBinding, in: 50...200, step: 5)
                                 .tint(Color.horiAccent)
+                                .accessibilityLabel("Steering sensitivity")
                         }
 
                         Divider().opacity(0.5)
@@ -126,6 +128,7 @@ struct SensitivityView: View {
                         ) {
                             Slider(value: deadzoneBinding, in: 0...20, step: 0.5)
                                 .tint(Color.horiAccent)
+                                .accessibilityLabel("Steering deadzone")
                         }
                     }
                 }

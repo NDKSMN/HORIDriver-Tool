@@ -170,7 +170,23 @@ pub fn parse_release(data: &[u8]) -> Option<ReleaseInfo> {
 /// Turn a `file://` URL into a local path, percent-decoding `%XX` escapes
 /// (Swift's `URL` does the same).  Returns None for non-file URLs.
 fn file_url_path(url: &str) -> Option<PathBuf> {
-    let rest = url.strip_prefix("file://")?;
+    // Schemes are case-insensitive; byte compare so non-ASCII input is safe.
+    let prefix = url.as_bytes().get(..7)?;
+    if !prefix.eq_ignore_ascii_case(b"file://") {
+        return None;
+    }
+    let mut rest = &url[7..];
+    // Drop `?query` and `#fragment` like `URL` does.
+    if let Some(cut) = rest.find(|c| c == '?' || c == '#') {
+        rest = &rest[..cut];
+    }
+    // `file://localhost/tmp/x` means `/tmp/x`.
+    {
+        let rb = rest.as_bytes();
+        if rb.len() > 9 && rb[..9].eq_ignore_ascii_case(b"localhost") && rb[9] == b'/' {
+            rest = &rest[9..];
+        }
+    }
     let bytes = rest.as_bytes();
     let hex = |b: u8| -> Option<u8> {
         match b {
@@ -245,6 +261,16 @@ pub fn download_and_stage(release: &ReleaseInfo, allow_same_as_current: bool) ->
     result
 }
 
+/// True when `path` itself (not a symlink to something else) is a directory.
+fn real_dir(path: &std::path::Path) -> bool {
+    fs::symlink_metadata(path).map(|m| m.file_type().is_dir()).unwrap_or(false)
+}
+
+/// True when `path` itself (not a symlink) is a regular file.
+fn real_file(path: &std::path::Path) -> bool {
+    fs::symlink_metadata(path).map(|m| m.file_type().is_file()).unwrap_or(false)
+}
+
 fn stage_inner(release: &ReleaseInfo, asset_url: &str, allow_same_as_current: bool) -> Result<(), String> {
     for name in [APP_NAME, "update.zip", "staged_version.txt"] {
         let _ = fs::remove_file(store::staging_dir().join(name));
@@ -275,6 +301,20 @@ fn stage_inner(release: &ReleaseInfo, asset_url: &str, allow_same_as_current: bo
     if !unzip.status.success() {
         let msg = String::from_utf8_lossy(&unzip.stderr).trim().to_string();
         return Err(format!("could not unpack update: {}", if msg.is_empty() { "ditto failed".to_string() } else { msg }));
+    }
+
+    // `ditto` keeps symlinks from the zip.  The install script runs as root,
+    // so refuse a staged bundle whose app, kext folder, or plists are links
+    // (the link target would be copied into /Applications).
+    let app_dir = staged_app_url();
+    let kext_dir = app_dir.join("Contents/Resources/HORIGIPWheel.kext");
+    if !real_dir(&app_dir)
+        || !real_dir(&app_dir.join("Contents"))
+        || !real_file(&app_dir.join("Contents/Info.plist"))
+        || !real_dir(&kext_dir)
+        || !real_file(&kext_dir.join("Contents/Info.plist"))
+    {
+        return Err("the downloaded update contains links where the app bundle is expected".to_string());
     }
 
     let plist_path = staged_app_url().join("Contents/Info.plist");
@@ -688,5 +728,11 @@ mod tests {
         assert_eq!(file_url_path("file:///tmp/bad%2.zip"), Some(PathBuf::from("/tmp/bad%2.zip")));
         assert_eq!(file_url_path("https://example.com/a.zip"), None);
         assert_eq!(file_url_path("file:///tmp/100%25.zip"), Some(PathBuf::from("/tmp/100%.zip")));
+        assert_eq!(file_url_path("file://localhost/tmp/a.zip"), Some(PathBuf::from("/tmp/a.zip")));
+        assert_eq!(file_url_path("file:///tmp/a.zip?x=1"), Some(PathBuf::from("/tmp/a.zip")));
+        assert_eq!(file_url_path("file:///tmp/a.zip#frag"), Some(PathBuf::from("/tmp/a.zip")));
+        assert_eq!(file_url_path("file:///tmp/a.zip?token=1#x"), Some(PathBuf::from("/tmp/a.zip")));
+        assert_eq!(file_url_path("FILE:///tmp/a.zip"), Some(PathBuf::from("/tmp/a.zip")));
+        assert_eq!(file_url_path("éfile://x"), None);
     }
 }

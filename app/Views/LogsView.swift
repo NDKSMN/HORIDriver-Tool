@@ -145,6 +145,9 @@ struct LogsView: View {
     }
 
     private var lineCount: Int {
-        model.logText.isEmpty ? 0 : model.logText.split(separator: "\n", omittingEmptySubsequences: false).count
+        guard !model.logText.isEmpty else { return 0 }
+        var text = model.logText
+        if text.hasSuffix("\n") { text.removeLast() }
+        return text.split(separator: "\n", omittingEmptySubsequences: false).count
     }
 }

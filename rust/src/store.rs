@@ -151,7 +151,12 @@ pub fn setup_log() {
     if let Ok(meta) = fs::metadata(&file) {
         if meta.len() > 1_500_000 {
             let tail = read_log_tail(400_000);
-            let _ = fs::write(&file, tail);
+            // Replace the log atomically: a concurrent reader sees the old or
+            // the new file, never a half-emptied one (like Swift's atomic write).
+            let tmp = logs_dir().join(format!(".app.log.{}.tmp", std::process::id()));
+            if fs::write(&tmp, &tail).is_ok() && fs::rename(&tmp, &file).is_err() {
+                let _ = fs::remove_file(&tmp);
+            }
         }
     }
 }
