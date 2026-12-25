@@ -214,6 +214,9 @@ enum UpdateChecker {
     /// already equals the running app version.
     /// Returns nil on success, or an error text.
     static func downloadAndStage(_ release: ReleaseInfo, allowSameAsCurrent: Bool = false) -> String? {
+        // A release without a usable asset must not leave an older staged
+        // update in place.
+        clearStaging()
         guard let assetURL = release.assetURL else { return "the release has no .zip asset" }
         AppLog.log("Downloading update \(release.version) from \(assetURL.absoluteString)", source: "agent")
         do {
@@ -294,6 +297,11 @@ enum UpdateChecker {
         }
         guard compareVersions(stagedVersion, release.version) == 0 else {
             return "the downloaded app version \(stagedVersion) does not match release \(release.version)"
+        }
+        // Edition marker: a zip built for the other edition must never be
+        // installed over this app.  Old zips have no marker and are allowed.
+        if let edition = plist["HORIEdition"] as? String, edition != "swiftui" {
+            return "the downloaded update is the \(edition) edition, not the SwiftUI edition"
         }
         guard isNewer(stagedVersion, than: currentVersion) || allowSameAsCurrent else {
             return "the downloaded app version \(stagedVersion) is not newer than \(currentVersion)"

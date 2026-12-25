@@ -58,12 +58,12 @@ pub struct Model {
     started: bool,
     demo: bool,
     skip_setup: bool,
-    demo_start: Instant,
     tick_count: u64,
     last_install_check: Option<Instant>,
     cached_install: (Option<String>, Option<String>),
     install_check_in_flight: bool,
     install_check_generation: u64,
+    recheck_pending: bool,
     did_auto_install: bool,
     version: String,
 }
@@ -100,12 +100,12 @@ impl Model {
             started: false,
             demo,
             skip_setup,
-            demo_start: Instant::now(),
             tick_count: 0,
             last_install_check: None,
             cached_install: (None, None),
             install_check_in_flight: false,
             install_check_generation: 0,
+            recheck_pending: false,
             did_auto_install: false,
             version: store::bundle_version(),
         }
@@ -186,7 +186,7 @@ impl Model {
                 vendor_id: 0x0F0D,
                 product_id: 0x0152,
                 model: "HORI Racing Wheel Overdrive for Xbox Series X".into(),
-                version: "1.0.0".into(),
+                version: "1.0.1".into(),
                 config_generation: 1,
                 input_packets: 0,
                 log_length: 0,
@@ -197,7 +197,7 @@ impl Model {
                 if !self.is_ready() {
                     self.config = HoriConfig::default();
                     self.saved_config = HoriConfig::default();
-                    let t = self.demo_start.elapsed().as_secs_f64();
+                    let t = demo::demo_time();
                     self.live = demo::demo_live(&self.config, t);
                     self.setup = SetupState::Ready;
                     self.refresh_logs();
@@ -254,7 +254,12 @@ impl Model {
     fn refresh_install_state(&mut self, force: bool, arc: &Arc<Mutex<Model>>) {
         if !force {
             if let Some(t) = self.last_install_check {
-                if t.elapsed() < Duration::from_secs(3) {
+                if t.elapsed() < Duration::from_secs(15) {
+                    if self.busy_installing {
+                        // An install is running: keep the Installing screen even
+                        // when the cached inspection says "not installed".
+                        return;
+                    }
                     let (installed, loaded) = self.cached_install.clone();
                     self.apply_inspection(installed, loaded, arc);
                     return;
@@ -282,6 +287,14 @@ impl Model {
             // while kmutil was running; never overwrite those states.
             if !m.demo && !m.client.is_open() && !m.busy_installing {
                 m.apply_inspection(installed, loaded, &arc2);
+            }
+            // A Check Again click arrived while kmutil was running: run one
+            // forced re-check now instead of stacking workers.
+            if m.recheck_pending {
+                m.recheck_pending = false;
+                if !m.busy_installing {
+                    m.refresh_install_state(true, &arc2);
+                }
             }
         });
     }
@@ -322,10 +335,14 @@ impl Model {
 
     fn check_again(&mut self, arc: &Arc<Mutex<Model>>) {
         self.last_install_check = None;
-        self.install_check_in_flight = false;
-        self.install_check_generation += 1;
         if !self.is_ready() {
             self.setup = SetupState::Checking;
+        }
+        if self.install_check_in_flight {
+            // A kmutil check is already running: remember the click and run one
+            // forced re-check when it finishes (no worker pile-up).
+            self.recheck_pending = true;
+            return;
         }
         self.refresh_setup(arc);
     }
@@ -345,7 +362,7 @@ impl Model {
         if self.demo {
             self.config = HoriConfig::default();
             self.saved_config = self.config.clone();
-            let t = self.demo_start.elapsed().as_secs_f64();
+            let t = demo::demo_time();
             self.live = demo::demo_live(&self.config, t);
             self.epoch += 1;
             return;
@@ -375,7 +392,7 @@ impl Model {
 
     fn poll_state(&mut self, arc: &Arc<Mutex<Model>>) {
         if self.demo {
-            let t = self.demo_start.elapsed().as_secs_f64();
+            let t = demo::demo_time();
             self.live = demo::demo_live(&self.config, t);
             return;
         }
@@ -389,6 +406,7 @@ impl Model {
                 self.last_install_check = None;
                 self.install_check_in_flight = false;
                 self.install_check_generation += 1;
+                self.recheck_pending = false;
                 // Stop the fast poll at once; the setup screen appears as soon as
                 // the background kext inspection finishes.
                 self.setup = SetupState::Checking;
@@ -556,12 +574,17 @@ impl Model {
         let app_log = if self.demo { demo::DEMO_APP_LOG.to_string() } else { store::read_log_tail(40000) };
         let d = driver_log.trim_matches('\n').to_string();
         let a = app_log.trim_matches('\n').to_string();
-        self.log_text = format!(
+        let text = format!(
             "===== DRIVER LOG (HORIGIPWheel kext) =====\n{}\n\n===== APP LOG =====\n{}\n",
             if d.is_empty() { "(no driver log)" } else { &d },
             if a.is_empty() { "(no app log)" } else { &a }
         );
-        self.log_epoch += 1;
+        // Only bump the epoch when the text changed, so an idle Logs tab
+        // does not push the whole log every 1.5 s.
+        if text != self.log_text {
+            self.log_text = text;
+            self.log_epoch += 1;
+        }
     }
 
     fn copy_logs(&mut self) {
@@ -611,6 +634,7 @@ impl Model {
             m.last_install_check = None;
             m.install_check_in_flight = false;
             m.install_check_generation += 1;
+            m.recheck_pending = false;
             match error {
                 Err(e) => {
                     store::app_log(&format!("Install failed: {}", e));

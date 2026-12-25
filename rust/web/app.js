@@ -98,7 +98,21 @@ function esc(s) {
 }
 function num(v) { return typeof v === 'number' && isFinite(v) ? v : 0; }
 function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
-function fmtSigned(v) { return (v >= 0 ? '+' : '') + v; }
+function roundHalfEven(x) {
+  if (typeof x !== 'number' || !isFinite(x)) return 0;
+  const f = Math.floor(x);
+  const d = x - f;
+  let r;
+  if (d < 0.5) r = f;
+  else if (d > 0.5) r = f + 1;
+  else r = (f % 2 === 0) ? f : f + 1;
+  if (r === 0 && (x < 0 || Object.is(x, -0))) return -0;
+  return r;
+}
+function fmtSigned(v) {
+  if (Object.is(v, -0)) return '-0';
+  return (v >= 0 ? '+' : '') + v;
+}
 function text2(el, text) { if (el) el.textContent = text; }
 function setText(id, text) { const el = document.getElementById(id); if (el && el.textContent !== text) el.textContent = text; }
 function send(obj) { try { if (window.ipc) window.ipc.postMessage(JSON.stringify(obj)); } catch (e) { /* no bridge (UI preview) */ } }
@@ -202,8 +216,8 @@ function remapRowHtml(c) {
   opts += '<option disabled>──────────────────</option>';
   opts += '<option value="255"' + (dest === 255 ? ' selected' : '') + '>Nothing (disabled)</option>';
   return '<div class="remap-row">' +
-    '<div class="chip" data-chip="' + c.idx + '"><div class="chip-fill" data-chipfill="' + c.idx + '"></div><span class="chip-text" data-chiptext="' + c.idx + '">' + esc(c.short) + '</span></div>' +
-    '<div class="row-text"><div class="row-title">' + esc(c.title) + '</div><div class="row-cap" data-cap="' + c.idx + '">No data yet</div></div>' +
+    '<div class="chip" id="chip' + c.idx + '" data-chip="' + c.idx + '"><div class="chip-fill" id="chipfill' + c.idx + '" data-chipfill="' + c.idx + '"></div><span class="chip-text" id="chiptext' + c.idx + '" data-chiptext="' + c.idx + '">' + esc(c.short) + '</span></div>' +
+    '<div class="row-text"><div class="row-title">' + esc(c.title) + '</div><div class="row-cap" id="cap' + c.idx + '" data-cap="' + c.idx + '">No data yet</div></div>' +
     '<span class="row-arrow" data-arrow="' + c.idx + '"' + (dest !== c.idx ? '' : ' hidden') + '>' + icon('arrowRight', 11) + '</span>' +
     '<select class="picker" data-pick="' + c.idx + '">' + opts + '</select>' +
   '</div>';
@@ -213,10 +227,20 @@ function remapRowsHtml(list) {
   return list.map((c, i) => remapRowHtml(c) + (i < list.length - 1 ? '<div class="hdiv inset"></div>' : '')).join('');
 }
 
+function changedRemapCount(cfg) {
+  if (!cfg || !Array.isArray(cfg.remap)) return 0;
+  return cfg.remap.filter((d, i) => d !== i).length;
+}
+
+function isDefaultConfig(cfg) {
+  if (!cfg) return true;
+  return changedRemapCount(cfg) === 0 && cfg.rangeDeg === 900 && cfg.sensitivity === 100 && cfg.deadzonePct10 === 0 && cfg.steerCenter === 0 && cfg.steerLeft === -32768 && cfg.steerRight === 32767;
+}
+
 function remapTabHtml() {
   const cfg = S.config;
-  const changed = cfg.remap.filter((d, i) => d !== i).length;
-  const isDefault = changed === 0 && cfg.rangeDeg === 900 && cfg.sensitivity === 100 && cfg.deadzonePct10 === 0 && cfg.steerCenter === 0 && cfg.steerLeft === -32768 && cfg.steerRight === 32767;
+  const changed = changedRemapCount(cfg);
+  const isDefault = isDefaultConfig(cfg);
   return '<div class="tab-anim"><div class="scroll"><div class="pad">' +
     '<div class="card"><div class="info-row">' +
       '<span class="ib">' + icon('info', 15) + '</span>' +
@@ -418,7 +442,7 @@ function setupView() {
         ? 'Driver ' + st.installed + ' is installed. Version ' + st.loaded + ' is still running until you restart. Restart your Mac, then open HORIDriver Tool again to finish setup.'
         : 'Driver ' + st.installed + ' is installed. Restart your Mac, then open HORIDriver Tool again to finish setup.';
       body = setupCardHtml({
-        icon: 'sealCheck', color: 'green', badge: 'Almost done', title: 'Restart your Mac', message: msg,
+        icon: 'sealCheck', color: 'green-ink', badge: 'Almost done', title: 'Restart your Mac', message: msg,
         primaryId: 'restartMac', primary: 'Restart Mac', secondaryId: 'checkAgain', secondary: 'Check Again',
       });
       break;
@@ -434,7 +458,7 @@ function setupView() {
       const info = st.info || (S.info || {});
       const line = (l, v) => '<div class="info-line"><span class="il">' + esc(l) + '</span><span class="iv">' + esc(v) + '</span></div>';
       body = '<div class="setup-card wheel">' + wheelMark(62) +
-        '<div class="badge rounded" style="--ic: var(--green)">WHEEL DETECTED</div>' +
+        '<div class="badge rounded" style="--ic: var(--green-ink)">WHEEL DETECTED</div>' +
         '<div class="setup-title">' + esc(info.model || '') + '</div>' +
         '<div class="wheel-sub">Ready to continue</div>' +
         '<div class="info-table">' +
@@ -483,6 +507,34 @@ function syncConfigUi() {
   document.querySelectorAll('.preset[data-deg]').forEach(b => b.classList.toggle('sel', Number(b.dataset.deg) === Number(cfg.rangeDeg)));
 }
 
+function syncRemapUi() {
+  const cfg = S.config;
+  if (!cfg || !Array.isArray(cfg.remap)) return;
+  const rc = document.getElementById('remapCount');
+  if (rc) rc.textContent = String(changedRemapCount(cfg));
+  const ra = document.getElementById('resetAll');
+  if (ra) ra.disabled = isDefaultConfig(cfg);
+  document.querySelectorAll('select[data-pick]').forEach(sel => {
+    const idx = Number(sel.dataset.pick);
+    const dest = idx < cfg.remap.length ? cfg.remap[idx] : idx;
+    if (document.activeElement !== sel && Number(sel.value) !== Number(dest)) sel.value = String(dest);
+    const arrow = document.querySelector('[data-arrow="' + idx + '"]');
+    if (arrow) arrow.hidden = (Number(dest) === idx);
+  });
+}
+
+function syncAllUi() {
+  syncConfigUi();
+  syncRemapUi();
+}
+
+function mergeConfig(c) {
+  const d = defaultConfig();
+  const out = Object.assign({}, d, (c && typeof c === 'object') ? c : {});
+  if (!Array.isArray(out.remap)) out.remap = d.remap.slice();
+  return out;
+}
+
 function setGauge(gaugeId, fillId, knobId, norm) {
   const gauge = document.getElementById(gaugeId);
   if (!gauge) return;
@@ -517,8 +569,8 @@ function updateLive() {
 
   if (ready && S.tab === 'sensitivity') {
     setGauge('sGauge', 'sFill', 'sKnob', outNorm);
-    setText('roAngle', fmtSigned(Math.round(outNorm * rangeDeg / 2)) + '°');
-    setText('roOutput', fmtSigned(Math.round(outNorm * 100)) + '%');
+    setText('roAngle', fmtSigned(roundHalfEven(outNorm * rangeDeg / 2)) + '°');
+    setText('roOutput', fmtSigned(roundHalfEven(outNorm * 100)) + '%');
     setText('roRaw', String(rawSteer));
     setText('roLock', rangeDeg + '°');
     setText('sMin', '-' + Math.floor(rangeDeg / 2) + '°');
@@ -539,10 +591,10 @@ function updateLive() {
     for (const c of CONTROLS) {
       const pressed = rawPressed(c);
       const level = rawLevel(c);
-      const fill = document.querySelector('[data-chipfill="' + c.idx + '"]');
-      const chip = document.querySelector('[data-chip="' + c.idx + '"]');
-      const ct = document.querySelector('[data-chiptext="' + c.idx + '"]');
-      const cap = document.querySelector('[data-cap="' + c.idx + '"]');
+      const fill = document.getElementById('chipfill' + c.idx);
+      const chip = document.getElementById('chip' + c.idx);
+      const ct = document.getElementById('chiptext' + c.idx);
+      const cap = document.getElementById('cap' + c.idx);
       if (chip) chip.style.background = pressed ? 'var(--accent)' : 'var(--fill-07)';
       if (fill) {
         fill.style.width = (pressed ? 100 : level * 100) + '%';
@@ -561,8 +613,8 @@ function updateLive() {
 
   if (ready && S.tab === 'test') {
     setGauge('tGauge', 'tFill', 'tKnob', outNorm);
-    setText('tAngle', fmtSigned(Math.round(outNorm * rangeDeg / 2)) + '°');
-    setText('tOutput', fmtSigned(Math.round(outNorm * 100)) + '%');
+    setText('tAngle', fmtSigned(roundHalfEven(outNorm * rangeDeg / 2)) + '°');
+    setText('tOutput', fmtSigned(roundHalfEven(outNorm * 100)) + '%');
     setText('tRaw', String(rawSteer));
     const wait = document.getElementById('waitSteer');
     if (wait) wait.hidden = !!l.recent;
@@ -654,10 +706,11 @@ function toggleJump() {
 function updateLogs() {
   const pre = document.getElementById('logText');
   if (!pre) return;
-  const text = S.logs && S.logs.length ? S.logs : 'Loading logs…';
+  const logs = typeof S.logs === 'string' ? S.logs : '';
+  const text = logs.length ? logs : 'Loading logs…';
   if (pre.textContent !== text) {
     pre.textContent = text;
-    setText('logLines', (S.logs ? S.logs.split('\n').length : 0) + ' lines');
+    setText('logLines', (logs ? logs.split('\n').length : 0) + ' lines');
     if (followTail) scrollLogBottom();
   }
 }
@@ -682,12 +735,13 @@ function render() {
   if (ready && S.tab === 'logs') {
     followTail = true;
     toggleJump();
+    const logs = typeof S.logs === 'string' ? S.logs : '';
     const pre = document.getElementById('logText');
-    if (pre) pre.textContent = S.logs && S.logs.length ? S.logs : 'Loading logs…';
-    setText('logLines', (S.logs ? S.logs.split('\n').length : 0) + ' lines');
+    if (pre) pre.textContent = logs.length ? logs : 'Loading logs…';
+    setText('logLines', (logs ? logs.split('\n').length : 0) + ' lines');
     requestAnimationFrame(scrollLogBottom);
   }
-  syncConfigUi();
+  syncAllUi();
   updateLive();
   updateAlert();
 }
@@ -701,8 +755,8 @@ function shellSig() {
 function applyPush(p, force) {
   if (!p) return;
   if (p.version) S.version = p.version;
-  if (p.config && p.epoch !== S.epoch) { S.epoch = p.epoch; S.config = p.config; }
-  if (p.logs !== null && p.logs !== undefined) { S.logs = p.logs; S.logEpoch = p.logEpoch; }
+  if (p.config && p.epoch !== S.epoch) { S.epoch = p.epoch; S.config = mergeConfig(p.config); syncAllUi(); }
+  if (p.logs !== null && p.logs !== undefined) { S.logs = typeof p.logs === 'string' ? p.logs : ''; S.logEpoch = p.logEpoch; }
   updateAlert(p.alert);
   if (dragging) {
     pendingPush = p;
@@ -835,11 +889,8 @@ document.addEventListener('change', function (e) {
   if (t && t.matches && t.matches('select[data-pick]')) {
     const idx = Number(t.dataset.pick);
     const dst = Number(t.value);
-    S.config.remap[idx] = dst;
-    const arrow = document.querySelector('[data-arrow="' + idx + '"]');
-    if (arrow) arrow.hidden = (dst === idx);
-    const rc = document.getElementById('remapCount');
-    if (rc) rc.textContent = String(S.config.remap.filter((d, i) => d !== i).length);
+    if (Array.isArray(S.config.remap) && idx >= 0 && idx < S.config.remap.length) S.config.remap[idx] = dst;
+    syncRemapUi();
     send({ cmd: 'remap', src: idx, dst: dst });
   }
 });

@@ -3,6 +3,12 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
+# The bundled kext (and the app binary target below) are x86_64 only.
+if [ "$(uname -m)" != "x86_64" ]; then
+  echo "x86_64 Mac only (the kext is x86_64)" >&2
+  exit 1
+fi
+
 APPNAME="HORIDriver Tool"
 EXE=HORIDriverTool
 OUT=build
@@ -38,5 +44,5 @@ cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 rm -rf "$APP/Contents/Resources/HORIGIPWheel.kext"
 cp -R "$KEXT" "$APP/Contents/Resources/HORIGIPWheel.kext"
 
-codesign --force --sign - "$APP" >/dev/null 2>&1 || true
+codesign --force --sign - "$APP"
 echo "built $APP"
