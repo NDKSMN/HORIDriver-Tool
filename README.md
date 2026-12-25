@@ -38,7 +38,7 @@
 
 - The **HORIGIPWheel.kext** talks GIP to the wheel, turns the lights on, and publishes a virtual **Xbox 360 Wired Controller** (`045E:028E`). macOS, GameController, browsers, Roblox and Forza see a normal gamepad — no busy work.
 - The **HORIDriver Tool.app** connects to the driver and lets you **remap controls**, **tune steering sensitivity**, **calibrate drift**, **test every input**, and **read logs** — and save it all back into the driver.
-- The app comes in **two editions** with the same name, icon, layout and features: the **SwiftUI edition** (`HORIDriverTool-<version>.dmg`) and the **Rust edition** (`HORIDriverTool_Rust.dmg`). `<version>` is the release number on the [releases page](https://github.com/NDKSMN/HORIGIPWeelMacDriver/releases/latest) (for example, if the release is 2.3.0, the SwiftUI file is `HORIDriverTool-2.3.0.dmg`). Pick either one. The updater only installs the zip for the same edition.
+- The app comes in **two editions** with the same name, icon, layout and features: the **SwiftUI edition** (`HORIDriverTool-<version>.dmg`) and the **Rust edition** (`HORIDriverTool_Rust.dmg`; Rust package names never include the version). `<version>` is the release number on the [releases page](https://github.com/NDKSMN/HORIGIPWeelMacDriver/releases/latest). The Rust edition arrives in the release after the first one: if the latest release lists only the SwiftUI files, it is not out yet. Pick either one. The updater only installs the zip for the same edition.
 - The app is a **drag-to-Applications DMG**. The kext ships **inside the app**, so the first open installs it straight away — nothing is downloaded during setup.
 - A tiny **background worker** starts at login with no window. It keeps your saved settings applied and checks GitHub every 4 hours for a new app + kext, installs both automatically, and tells you when to restart.
 
@@ -148,7 +148,7 @@ Questions, test results, bug reports and team applications have a home on the **
 
 ### Option A — Download the DMG (recommended)
 
-1. Open the **[latest release](https://github.com/NDKSMN/HORIGIPWeelMacDriver/releases/latest)** and download **`HORIDriverTool-<version>.dmg`** (SwiftUI edition) or **`HORIDriverTool_Rust.dmg`** (Rust edition). `<version>` is the release number shown on that page.
+1. Open the **[latest release](https://github.com/NDKSMN/HORIGIPWeelMacDriver/releases/latest)** and download **`HORIDriverTool-<version>.dmg`** (SwiftUI edition) or, if it is listed, **`HORIDriverTool_Rust.dmg`** (Rust edition; no version in the name — it arrives in the release after the first one). `<version>` is the release number shown on that page.
 2. Open the DMG. A window shows **HORIDriver Tool.app** next to the **Applications** folder shortcut.
 3. Drag **HORIDriver Tool.app** onto **Applications**, then eject the DMG.
 4. Open **HORIDriver Tool** from Applications with the wheel plugged in.
@@ -157,7 +157,7 @@ Questions, test results, bug reports and team applications have a home on the **
 6. Click **Restart Mac** when the app asks (or restart later). After the restart the wheel lights up and macOS sees an **Xbox 360 Wired Controller**.
 7. Open HORIDriver Tool, check the detected model, press **Continue**, and tune anything you like. Press **Save** (⌘S) to keep it.
 
-A zip of the app is attached to every release for the auto-updater and for manual installs: `HORIDriverTool-<version>.zip` (SwiftUI) and `HORIDriverTool_Rust.zip` (Rust).
+A zip of the app is attached to every release for the auto-updater and for manual installs: `HORIDriverTool-<version>.zip` (SwiftUI) and `HORIDriverTool_Rust.zip` (Rust; no version in the name).
 
 > **First launch note:** macOS may warn that the app was downloaded from the internet. Since this project is ad-hoc signed, use **System Settings → Privacy & Security → Open Anyway** if needed. The driver kext is installed to `/Library/Extensions/HORIGIPWheel.kext` and loaded with `kmutil`.
 
