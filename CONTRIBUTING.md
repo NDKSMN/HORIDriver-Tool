@@ -6,6 +6,8 @@ Thanks for helping. The project is free software under GPL-2.0; by contributing,
 
 `main` is protected: direct pushes are blocked. Create a branch from `main`, make a focused change, and open a pull request. The PR template lists the checks. Keep each PR small and say **why** the change exists.
 
+Every pull request runs the GitHub Actions job **Swift + Rust checks** (YAML checks, repo checks, SwiftUI self-tests and Rust tests), and `main` requires this check before merge.
+
 ## Keep the repo in sync
 
 - **Both editions:** shared behavior, UI text, protocols, config, data and docs must be updated in both the SwiftUI edition (`app/`) and the Rust edition (`rust/`). If only one edition is affected, say why in the PR.
@@ -16,11 +18,12 @@ Thanks for helping. The project is free software under GPL-2.0; by contributing,
 
 ## Checks before you open a PR
 
-1. SwiftUI logic self-tests: `bash app/tests/run_tests.sh`
-2. Rust tests: `cd rust && cargo test`
-3. Build both editions from source (see [Building from source](README.md#building-from-source)): `bash driver/build.sh`, `bash app/build.sh`, `(cd rust && bash build.sh)`.
-4. Test with the wheel or in `--demo` mode (`--skip-setup --tab remap|sensitivity|test|logs`), and include logs or screenshots if they help.
-5. Complete the checklist in the pull request template.
+1. Repo checks: `python3 .github/scripts/check_repo.py` (links, security files, README tree, shared version parity); CI also parses the YAML files.
+2. SwiftUI logic self-tests: `bash app/tests/run_tests.sh`
+3. Rust tests: `cd rust && cargo test`
+4. Build both editions from source (see [Building from source](README.md#building-from-source)): `bash driver/build.sh`, `bash app/build.sh`, `(cd rust && bash build.sh)`.
+5. Test with the wheel or in `--demo` mode (`--skip-setup --tab remap|sensitivity|test|logs`), and include logs or screenshots if they help.
+6. Complete the checklist in the pull request template.
 
 ## Commits and credit
 

@@ -7,9 +7,9 @@ HORIDriver Tool is a macOS driver (`HORIGIPWheel.kext`), an optional root boot h
 | Version | Supported |
 | --- | --- |
 | 1.0.1 (current `main` and next release) | Yes — security fixes land here |
-| 1.0.0 and older | No — upgrade to 1.0.1 or later when it is released |
+| 1.0.0 (latest published GitHub release until 1.0.1 ships) | No — upgrade to 1.0.1 when it is published |
 
-Both editions (SwiftUI and Rust) and the bundled `HORIGIPWheel.kext` share one version number. Security fixes are not backported to older releases. They ship in the latest GitHub release of both editions and the kext.
+Both editions (SwiftUI and Rust) and the bundled `HORIGIPWheel.kext` share one version number. Security fixes are not backported to older releases. They ship in the next GitHub release of both editions and the kext. Until version 1.0.1 is published, the GitHub release page still lists 1.0.0. Reports against 1.0.0 are welcome when the problem also affects current `main` or is already fixed on `main`; we confirm the scope in the report.
 
 ## Report a vulnerability
 
@@ -52,7 +52,7 @@ If GitHub private reporting is not available to you, contact the maintainer (`ND
 
 ### Out of scope
 
-- Unsupported versions (1.0.0 and older), forks, and modified builds.
+- Forks and modified builds, and problems that only exist in 1.0.0 or older and are already fixed on `main`.
 - Problems that need an already-root user, physical access, a compromised Mac, or another user's account.
 - Disabling SIP or loading unsigned kexts, and bugs in macOS itself.
 - Known limitations listed below (ad-hoc signing, no notarization, missing force feedback).
@@ -60,12 +60,12 @@ If GitHub private reporting is not available to you, contact the maintainer (`ND
 
 ## Known security model and limits
 
-- The kext and the optional boot helper run in the kernel and as root. The helper is installed to `/Library/Application Support/HORIGIPWheel/` (owned by root, not writable by other users) and copies any non-system library it needs there, so it never loads a user-writable library as root.
+- The kext runs in the kernel. The optional boot helper runs as a root LaunchDaemon and is installed to `/Library/Application Support/HORIGIPWheel/` (owned by root, not writable by other users). It copies any non-system library it needs there, so it never loads a user-writable library as root.
 - Both apps are **ad-hoc signed and not notarized** (there is no paid Apple Developer ID). macOS may ask you to allow the app in **System Settings → Privacy & Security**. Download releases only from this repository's GitHub Releases page. Signature and update-trust bypasses are still in scope.
 - The updater uses HTTPS GitHub URLs only, takes the zip for its own edition, rejects downgrades, validates the staged app and kext versions, rejects symlinks and stray files, records a SHA-256 digest of the staged app, and re-checks that digest as root before installing. It always asks for the macOS administrator password. It trusts GitHub TLS and that admin prompt; it does not verify a code signature.
 - The Rust edition shows local UI files in a WebKit view and blocks navigation to other pages.
 - `HORIDRIVER_SUPPORT_DIR` and `HORIDRIVER_UPDATE_FEED` are test hooks. They only affect that user's own process environment.
-- Config, logs and update staging live in the user's own `~/Library/Application Support/HORIDriverTool/`. Attacks that stay inside one logged-in user's own permissions are not treated as a privilege boundary unless they reach root or kernel access.
+- Config, update state and update staging live in the user's own `~/Library/Application Support/HORIDriverTool/`; the app log is `~/Library/Logs/HORIDriverTool.log`. Attacks that stay inside one logged-in user's own permissions are not treated as a privilege boundary unless they reach root or kernel access.
 
 ## Safe harbor
 
