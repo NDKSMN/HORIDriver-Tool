@@ -168,7 +168,7 @@ struct TestView: View {
                 calibrationStep(
                     number: 1,
                     title: "Let the wheel rest straight",
-                    detail: "Zeroes the center. This also fixes drift.",
+                    detail: model.live.hasEverHadInput ? "Zeroes the center. This also fixes drift." : "Waiting for wheel input.",
                     buttonTitle: "Zero Center",
                     enabled: model.live.hasEverHadInput,
                     action: { model.zeroCenter() }
@@ -176,7 +176,7 @@ struct TestView: View {
                 calibrationStep(
                     number: 2,
                     title: "Turn the wheel fully left",
-                    detail: canSetLeft ? "At the left lock. Press to save this position." : "Turn further left until the button turns on.",
+                    detail: !model.live.hasEverHadInput ? "Waiting for wheel input." : (canSetLeft ? "At the left lock. Press to save this position." : "Turn further left until the button turns on."),
                     buttonTitle: "Set Left Lock",
                     enabled: canSetLeft,
                     action: { model.setLeftLock() }
@@ -184,7 +184,7 @@ struct TestView: View {
                 calibrationStep(
                     number: 3,
                     title: "Turn the wheel fully right",
-                    detail: canSetRight ? "At the right lock. Press to save this position." : "Turn further right until the button turns on.",
+                    detail: !model.live.hasEverHadInput ? "Waiting for wheel input." : (canSetRight ? "At the right lock. Press to save this position." : "Turn further right until the button turns on."),
                     buttonTitle: "Set Right Lock",
                     enabled: canSetRight,
                     action: { model.setRightLock() }

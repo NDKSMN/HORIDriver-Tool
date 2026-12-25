@@ -66,7 +66,9 @@ fn main() {
                 exit(1);
             }
         };
-        if let Err(e) = update::download_and_stage(&release, false) {
+        // A kext-only update reuses an app whose version equals the running one.
+        let app_needs = models::is_newer(&release.version, &update::current_version());
+        if let Err(e) = update::download_and_stage(&release, !app_needs) {
             println!("stage failed: {}", e);
             exit(1);
         }

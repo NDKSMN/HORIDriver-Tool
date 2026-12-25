@@ -237,7 +237,7 @@ Every physical control has a menu: **“acts as”** any of the 17 logical contr
 
 ### Saving
 
-The red **Save** button (top right, ⌘S) does three things:
+The red **Save** button (top right, ⌘S), or **File → Save to Driver**, does three things:
 
 1. Sends the config to the driver with the `SetConfig` call and re-reads the sanitized values back.
 2. Writes the config to `~/Library/Application Support/HORIDriverTool/config.json` (and shows an alert if the file cannot be written).
@@ -257,6 +257,7 @@ The **background worker** (`HORIDriverTool --background-agent`, started by the L
    - it contains `HORIDriver Tool.app` with a version equal to the release tag,
    - the bundled `HORIGIPWheel.kext` has the same version as the release, and
    - the zip is built for the same edition (`HORIEdition` in its `Info.plist`); a zip for the other edition is rejected.
+   It also records a SHA-256 digest of the staged app. Before the install script stops the app or copies anything, it runs as root again and compares the digest: if the staged files changed after the check, it prints "The staged update changed after it was checked. Nothing was installed." and exits without installing.
 4. The worker then **installs the new app to `/Applications` and the new kext to `/Library/Extensions`** through one macOS administrator password prompt.
 5. On success it shows this message:
    > **New updates are installed successfully! Please restart for changes to take effect.**
@@ -326,7 +327,7 @@ flowchart LR
 
 - Native SwiftUI app built with `swiftc` only (no Xcode project). The Rust edition (`rust/`) shows the same UI written in HTML, CSS and JavaScript inside a WKWebView window.
 - Talks to the driver with `IOServiceOpen` + `IOConnectCallStructMethod`; blobs are encoded/decoded byte-by-byte so C padding cannot break it.
-- Hidden `--demo` flag runs the UI with simulated input for screenshots and UI tests; `--check-updates` and `--stage-update` test the update feed.
+- Hidden `--demo` flag runs the UI with simulated input for screenshots and UI tests; `--skip-setup` skips the setup screens (with or without `--demo`); `--check-updates` and `--stage-update` test the update feed.
 - Config, info and state blobs are validated in both directions: invalid remaps, ranges, sensitivity, deadzone and calibration values are clamped or reset to safe defaults.
 - Heavy work (kext inspection with `kmutil`, installs, downloads, log writes) runs off the main thread; log writes are atomic appends so the app and worker never overwrite each other.
 
