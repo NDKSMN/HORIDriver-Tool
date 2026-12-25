@@ -3,15 +3,6 @@ import SwiftUI
 struct SensitivityView: View {
     @EnvironmentObject var model: AppModel
 
-    private var outputNorm: Double {
-        let raw = Double(model.live.outLX) / 32767.0
-        return max(-1, min(1, raw))
-    }
-
-    private var angle: Double {
-        outputNorm * Double(model.config.rangeDeg) / 2.0
-    }
-
     private var rangeBinding: Binding<Double> {
         Binding(
             get: { Double(model.config.rangeDeg) },
@@ -38,36 +29,7 @@ struct SensitivityView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                CardView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        HStack {
-                            CardTitle(text: "Live steering", icon: "steeringwheel")
-                            Spacer()
-                            if !model.live.hasRecentInput {
-                                Text(model.live.hasEverHadInput ? "No recent input" : "Waiting for wheel data…")
-                                    .font(.system(size: 11, weight: .medium))
-                                    .foregroundStyle(Color.horiAmberInk)
-                            } else {
-                                HStack(spacing: 5) {
-                                    Circle().fill(Color.horiGreen).frame(width: 6, height: 6)
-                                    Text("Live").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-
-                        SteeringGauge(outputNorm: outputNorm, rangeDeg: Int(model.config.rangeDeg))
-
-                        HStack(spacing: 0) {
-                            readout(title: "Steering angle", value: String(format: "%+.0f°", angle), accent: true)
-                            Divider().frame(height: 34).opacity(0.5)
-                            readout(title: "Output", value: String(format: "%+.0f%%", outputNorm * 100))
-                            Divider().frame(height: 34).opacity(0.5)
-                            readout(title: "Raw wheel input", value: "\(model.live.rawSteer)")
-                            Divider().frame(height: 34).opacity(0.5)
-                            readout(title: "Lock to lock", value: "\(model.config.rangeDeg)°")
-                        }
-                    }
-                }
+                LiveSteeringCard()
 
                 CardView {
                     VStack(alignment: .leading, spacing: 18) {
@@ -151,20 +113,6 @@ struct SensitivityView: View {
         }
     }
 
-    private func readout(title: String, value: String, accent: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title)
-                .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(.secondary)
-            Text(value)
-                .font(.system(size: 15, weight: .bold, design: .rounded))
-                .monospacedDigit()
-                .foregroundStyle(accent ? Color.horiAccentInk : .primary)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 10)
-    }
-
     private func settingRow<Content: View>(title: String, value: String, caption: String,
                                            @ViewBuilder control: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -179,6 +127,69 @@ struct SensitivityView: View {
                 .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// Live steering card in its own view, so only it redraws at the wheel poll
+    /// rate (20 Hz) and the settings below stay still.
+    private struct LiveSteeringCard: View {
+        @EnvironmentObject var model: AppModel
+        @EnvironmentObject var liveStore: LiveStore
+
+        private var outputNorm: Double {
+            let raw = Double(liveStore.state.outLX) / 32767.0
+            return max(-1, min(1, raw))
+        }
+
+        private var angle: Double {
+            outputNorm * Double(model.config.rangeDeg) / 2.0
+        }
+
+        var body: some View {
+            CardView {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack {
+                        CardTitle(text: "Live steering", icon: "steeringwheel")
+                        Spacer()
+                        if !liveStore.state.hasRecentInput {
+                            Text(liveStore.state.hasEverHadInput ? "No recent input" : "Waiting for wheel data…")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(Color.horiAmberInk)
+                        } else {
+                            HStack(spacing: 5) {
+                                Circle().fill(Color.horiGreen).frame(width: 6, height: 6)
+                                Text("Live").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+
+                    SteeringGauge(outputNorm: outputNorm, rangeDeg: Int(model.config.rangeDeg))
+
+                    HStack(spacing: 0) {
+                        readout(title: "Steering angle", value: String(format: "%+.0f°", angle), accent: true)
+                        Divider().frame(height: 34).opacity(0.5)
+                        readout(title: "Output", value: String(format: "%+.0f%%", outputNorm * 100))
+                        Divider().frame(height: 34).opacity(0.5)
+                        readout(title: "Raw wheel input", value: "\(liveStore.state.rawSteer)")
+                        Divider().frame(height: 34).opacity(0.5)
+                        readout(title: "Lock to lock", value: "\(model.config.rangeDeg)°")
+                    }
+                }
+            }
+        }
+
+        private func readout(title: String, value: String, accent: Bool = false) -> some View {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                Text(value)
+                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(accent ? Color.horiAccentInk : .primary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10)
         }
     }
 }

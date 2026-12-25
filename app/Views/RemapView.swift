@@ -98,36 +98,16 @@ struct RemapRow: View {
         model.config.destination(for: control)
     }
 
-    private var rawActive: Bool { model.live.rawPressed(control) }
-    private var rawLevel: Double { model.live.rawLevel(control) }
     private var isChanged: Bool { destination != control.rawValue }
 
     var body: some View {
         HStack(spacing: 12) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(rawActive ? Color.horiAccentFill : Color.primary.opacity(0.07))
-                if control.isPedal && rawLevel > 0.02 && !rawActive {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(Color.horiAccent.opacity(0.35 * rawLevel))
-                }
-                Text(control.shortTitle)
-                    .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                    .foregroundStyle(rawActive ? .white : .secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .padding(.horizontal, 3)
-            }
-            .frame(width: 36, height: 28)
-            .animation(.easeOut(duration: 0.06), value: rawActive)
+            RemapBadge(control: control)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(control.title)
                     .font(.system(size: 12.5, weight: .medium))
-                Text(liveCaption)
-                    .font(.system(size: 10.5, weight: .medium, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(rawActive ? Color.horiAccentInk : .secondary)
+                RemapLiveCaption(control: control)
             }
 
             Spacer(minLength: 8)
@@ -160,12 +140,54 @@ struct RemapRow: View {
         .animation(.easeOut(duration: 0.15), value: isChanged)
     }
 
-    private var liveCaption: String {
-        if control.isPedal {
-            guard model.live.hasEverHadInput else { return "No data yet" }
-            return "Input \(Int((rawLevel * 100).rounded()))%"
+}
+
+/// Only the small live badge redraws at the wheel poll rate (20 Hz).
+private struct RemapBadge: View {
+    @EnvironmentObject var liveStore: LiveStore
+    let control: Control
+
+    var body: some View {
+        let active = liveStore.state.rawPressed(control)
+        let level = liveStore.state.rawLevel(control)
+        ZStack {
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(active ? Color.horiAccentFill : Color.primary.opacity(0.07))
+            if control.isPedal && level > 0.02 && !active {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color.horiAccent.opacity(0.35 * level))
+            }
+            Text(control.shortTitle)
+                .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                .foregroundStyle(active ? .white : .secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .padding(.horizontal, 3)
         }
-        guard model.live.hasEverHadInput else { return "No data yet" }
-        return rawActive ? "Pressed now" : "Released"
+        .frame(width: 36, height: 28)
+    }
+}
+
+/// Live state caption for one control; redraws with `RemapBadge` only.
+private struct RemapLiveCaption: View {
+    @EnvironmentObject var liveStore: LiveStore
+    let control: Control
+
+    var body: some View {
+        let state = liveStore.state
+        let active = state.rawPressed(control)
+        Text(caption(state, active))
+            .font(.system(size: 10.5, weight: .medium, design: .rounded))
+            .monospacedDigit()
+            .foregroundStyle(active ? Color.horiAccentInk : .secondary)
+    }
+
+    private func caption(_ state: HORIState, _ active: Bool) -> String {
+        if control.isPedal {
+            guard state.hasEverHadInput else { return "No data yet" }
+            return "Input \(Int((state.rawLevel(control) * 100).rounded()))%"
+        }
+        guard state.hasEverHadInput else { return "No data yet" }
+        return active ? "Pressed now" : "Released"
     }
 }

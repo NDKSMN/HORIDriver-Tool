@@ -14,6 +14,7 @@ struct HORIDriverToolApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(model)
+                .environmentObject(model.liveStore)
                 .frame(minWidth: 980, minHeight: 660)
                 .preferredColorScheme(nil)
         }
@@ -196,8 +197,9 @@ struct SidebarTabButton: View {
 
 struct SidebarStatusCard: View {
     @EnvironmentObject var model: AppModel
+    @EnvironmentObject var liveStore: LiveStore
 
-    private var connected: Bool { model.isReady && model.live.active }
+    private var connected: Bool { model.isReady && liveStore.state.active }
     private var modelName: String {
         let v = model.info?.model ?? ""
         return v.isEmpty ? "HORI Racing Wheel" : v
