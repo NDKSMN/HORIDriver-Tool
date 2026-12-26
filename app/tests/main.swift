@@ -369,6 +369,10 @@ test("version normalize and numeric compare") {
     expect(UpdateChecker.normalize("1.2\n.3") == "1.2.3", "normalize drops control characters")
     expect(UpdateChecker.normalize("v1.2.3\r\n") == "1.2.3", "normalize drops trailing CR/LF")
     expect(UpdateChecker.normalize("1.2\u{2028}.3\u{2029}") == "1.2.3", "normalize drops Unicode line separators")
+    expect(UpdateChecker.normalize("\u{FEFF}1.2.3") == "\u{FEFF}1.2.3", "normalize keeps format characters like Rust and the root check")
+    expect(UpdateChecker.normalize("\u{200B}1.2.3\u{200B}") == "\u{200B}1.2.3\u{200B}", "normalize keeps zero width space like Rust and the root check")
+    expect(UpdateChecker.normalize("v\u{0301}1.0.2") == "\u{0301}1.0.2", "normalize strips v as a scalar, not a grapheme")
+    expect(UpdateChecker.normalize("vv1.0.2") == "v1.0.2", "normalize strips only one leading v")
     let ordered = ["0.9.9", "1.0.0", "1.0.1", "1.2", "1.9.0", "1.10.0", "2.0"]
     for i in 0..<(ordered.count - 1) {
         expect(UpdateChecker.compareVersions(ordered[i], ordered[i + 1]) < 0, "\(ordered[i]) < \(ordered[i + 1])")
@@ -528,6 +532,8 @@ test("install script embeds the stored digest, checks it first and is valid shel
     let script = UpdateChecker.makeInstallScript()
     expect(script.contains(digest), "script embeds the recorded digest")
     expect(script.contains("exit 29"), "script aborts with 29 on mismatch")
+    expect(script.contains("perl -CSD -0777 -pe 's/[\\p{Cc}\\x{2028}\\x{2029}]+//g;"), "root check normalizes characters like the user-side check")
+    expect(!script.contains("GOT_VER#v") && !script.contains("KEXT_VERSION#v"), "root check strips only one leading v like staging")
     expect(script.contains(UpdateChecker.treeDigestFunction), "digest function embedded")
     let snapshotRange = script.range(of: "/bin/cp -R \"$NEWAPP\" \"$SNAP\"")
     let checkRange = script.range(of: "digest_tree \"$SNAP\"")

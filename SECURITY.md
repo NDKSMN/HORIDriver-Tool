@@ -6,10 +6,10 @@ HORIDriver Tool is a macOS driver (`HORIGIPWheel.kext`), an optional root boot h
 
 | Version | Supported |
 | --- | --- |
-| 1.0.1 (latest published GitHub release) | Yes — security fixes land here |
-| 1.0.0 (older release) | No — upgrade to 1.0.1 |
+| 1.0.2 (latest published GitHub release) | Yes — security fixes land here |
+| 1.0.1 (older release) | No — upgrade to 1.0.2 |
 
-Both editions (SwiftUI and Rust) and the bundled `HORIGIPWheel.kext` share one version number. Security fixes are not backported to older releases. They ship in the next GitHub release of both editions and the kext. Reports against 1.0.0 are welcome when the problem also affects current `main` or 1.0.1; we confirm the scope in the report.
+Both editions (SwiftUI and Rust) and the bundled `HORIGIPWheel.kext` share one version number. Security fixes are not backported to older releases. They ship in the next GitHub release of both editions and the kext. Reports against 1.0.1 are welcome when the problem also affects current `main` or 1.0.2; we confirm the scope in the report.
 
 ## Report a vulnerability
 
@@ -52,7 +52,7 @@ If GitHub private reporting is not available to you, contact the maintainer (`ND
 
 ### Out of scope
 
-- Forks and modified builds, and problems that only exist in 1.0.0 or older and are already fixed in 1.0.1 or on `main`.
+- Forks and modified builds, and problems that only exist in 1.0.1 or older and are already fixed in 1.0.2 or on `main`.
 - Problems that need an already-root user, physical access, a compromised Mac, or another user's account.
 - Disabling SIP or loading unsigned kexts, and bugs in macOS itself.
 - Known limitations listed below (ad-hoc signing, no notarization, missing force feedback).

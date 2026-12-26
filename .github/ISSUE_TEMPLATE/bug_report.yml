@@ -24,7 +24,7 @@ body:
     attributes:
       label: App and driver version
       description: Shown in the sidebar footer and Info.plist.
-      placeholder: "1.0.1"
+      placeholder: "1.0.2"
     validations:
       required: true
   - type: input

@@ -85,15 +85,25 @@ enum UpdateChecker {
         return normalize(v ?? "1.0.0")
     }
 
+    private static func trimUnicodeWhitespace(_ text: String) -> String {
+        var scalars = Array(text.unicodeScalars)
+        while let first = scalars.first, first.properties.isWhitespace { scalars.removeFirst() }
+        while let last = scalars.last, last.properties.isWhitespace { scalars.removeLast() }
+        return String(String.UnicodeScalarView(scalars))
+    }
+
     static func normalize(_ version: String) -> String {
-        // Control characters are dropped so a feed tag can never forge log
-        // lines or terminal output.
-        var v = version.components(separatedBy: .controlCharacters).joined()
-            .replacingOccurrences(of: "\u{2028}", with: "")
-            .replacingOccurrences(of: "\u{2029}", with: "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        if v.lowercased().hasPrefix("v") { v.removeFirst() }
-        return v.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Control characters (Unicode category Cc, like Rust's is_control)
+        // are dropped so a feed tag can never forge log lines or terminal
+        // output. Whitespace trimming uses the Unicode White_Space property
+        // so Swift, Rust and the root Perl check agree on every scalar.
+        var v = String(String.UnicodeScalarView(version.unicodeScalars.filter { scalar in
+            scalar.properties.generalCategory != .control && scalar != "\u{2028}" && scalar != "\u{2029}"
+        }))
+        v = trimUnicodeWhitespace(v)
+        var vScalars = Array(v.unicodeScalars)
+        if let first = vScalars.first, first == "v" || first == "V" { vScalars.removeFirst() }
+        return trimUnicodeWhitespace(String(String.UnicodeScalarView(vScalars)))
     }
 
     private struct VersionParts {
@@ -628,7 +638,7 @@ enum UpdateChecker {
         PB=/usr/libexec/PlistBuddy
         if [ -n "$EXPECTED_VERSION" ]; then
             GOT_VER="$("$PB" -c "Print :CFBundleShortVersionString" "$SNAP/Contents/Info.plist" 2>/dev/null || true)"
-            GOT_VER="${GOT_VER#v}"; GOT_VER="${GOT_VER#V}"
+            GOT_VER="$(printf '%s' "$GOT_VER" | /usr/bin/perl -CSD -0777 -pe 's/[\\p{Cc}\\x{2028}\\x{2029}]+//g; s/^\\p{White_Space}+//; s/\\p{White_Space}+$//; s/^[vV]//; s/^\\p{White_Space}+//; s/\\p{White_Space}+$//')"
             if [ "$GOT_VER" != "$EXPECTED_VERSION" ]; then
                 echo "The staged update version does not match the release. Nothing was installed." >&2
                 exit 32
@@ -639,7 +649,7 @@ enum UpdateChecker {
                 exit 32
             fi
             KEXT_VERSION="$("$PB" -c "Print :CFBundleShortVersionString" "$SNAP/Contents/Resources/HORIGIPWheel.kext/Contents/Info.plist" 2>/dev/null || true)"
-            KEXT_VERSION="${KEXT_VERSION#v}"; KEXT_VERSION="${KEXT_VERSION#V}"
+            KEXT_VERSION="$(printf '%s' "$KEXT_VERSION" | /usr/bin/perl -CSD -0777 -pe 's/[\\p{Cc}\\x{2028}\\x{2029}]+//g; s/^\\p{White_Space}+//; s/\\p{White_Space}+$//; s/^[vV]//; s/^\\p{White_Space}+//; s/\\p{White_Space}+$//')"
             if [ "$KEXT_VERSION" != "$EXPECTED_VERSION" ]; then
                 echo "The staged update kext version does not match the release. Nothing was installed." >&2
                 exit 32
