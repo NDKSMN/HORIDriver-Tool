@@ -895,6 +895,11 @@ fn install_menu_bar() {
 }
 
 pub fn run_gui() -> wry::Result<()> {
+    // Register the notification delegate and actions at launch so a click
+    // that macOS delivers to the open app window still reaches the handler.
+    if objc2_foundation::NSBundle::mainBundle().bundleIdentifier().is_some() {
+        crate::notify::setup();
+    }
     let args: Vec<String> = std::env::args_os().map(|a| a.to_string_lossy().into_owned()).collect();
     let demo = args.iter().any(|a| a == "--demo");
     let skip_setup = args.iter().any(|a| a == "--skip-setup");

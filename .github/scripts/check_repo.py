@@ -155,6 +155,17 @@ for rel in [
         if banned in text:
             fail(f"{rel}: old update dialog code is still present ({banned!r})")
 
+# Both the background worker and the app window register the notification
+# delegate/categories, so an action click reaches the handler in either process.
+for rel, needle in [
+    ("app/BackgroundAgent.swift", "UpdateNotifier.setUp()"),
+    ("app/App.swift", "UpdateNotifier.setUp()"),
+    ("rust/src/agent.rs", "notify::setup()"),
+    ("rust/src/gui.rs", "notify::setup()"),
+]:
+    if needle not in read(rel):
+        fail(f"{rel}: update notification delegate/category setup is missing ({needle})")
+
 # One shared version across the kext, both apps, Cargo.toml and Cargo.lock.
 app_plist = read("app/Resources/Info.plist")
 kext_plist = read("driver/HORIGIPWheel/Info.plist")
