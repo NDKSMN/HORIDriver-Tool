@@ -80,7 +80,7 @@ pub fn run_background_agent() -> ! {
         // kext in the background, installs it and posts a restart notice.
         update::tick_if_due();
         // Run the main run loop instead of sleeping so macOS can deliver
-        // notification action clicks (Restart Now / Do it later) to the
+        // notification action clicks (Reboot Now / dismiss) to the
         // UNUserNotificationCenter delegate.
         notify::pump_run_loop(2.0);
     }

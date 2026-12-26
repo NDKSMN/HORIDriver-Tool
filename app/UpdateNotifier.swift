@@ -1,11 +1,13 @@
 import Foundation
 import UserNotifications
 
-/// Posts the "update installed, restart needed" notice as a normal macOS
-/// notification with "Restart Now" and "Do it later" actions.  There is no
-/// dialog or popup.  The background worker prepares the delegate and handles
-/// the action the user chooses.  macOS asks for notification permission the
-/// first time the worker posts a restart notice.
+/// Posts the "update installed, reboot needed" notice as a normal macOS
+/// notification with one visible "Reboot Now" button.  macOS shows a single
+/// action directly on the notification (like the system "Details" button);
+/// two or more actions would be hidden under "Options".  Closing the notice
+/// means "do it later".  There is no dialog or popup.  The background worker
+/// prepares the delegate and handles the action the user chooses.  macOS asks
+/// for notification permission the first time the worker posts a reboot notice.
 enum UpdateNotifier {
     static let categoryID = "HORIDRIVER_UPDATE_RESTART"
     static let restartActionID = "HORIDRIVER_RESTART_NOW"
@@ -13,8 +15,7 @@ enum UpdateNotifier {
     static let requestIDPrefix = "horidriver-update-restart"
     static let threadID = "horidriver-update"
     static let title = "Update installed"
-    static let restartTitle = "Restart Now"
-    static let doItLaterTitle = "Do it later"
+    static let restartTitle = "Reboot Now"
 
     enum RestartChoice: Equatable {
         case restartNow
@@ -25,11 +26,11 @@ enum UpdateNotifier {
     }
 
     static func body(version: String) -> String {
-        "HORIDriver Tool \(version) is installed. Restart your Mac to use it."
+        "HORIDriver Tool \(version) is installed. Reboot now, or close this notice to do it later."
     }
 
     /// Map a notification action identifier to what the worker should do.
-    /// Only the explicit "Restart Now" action restarts the Mac.
+    /// Only the explicit "Reboot Now" action restarts the Mac.
     static func restartChoice(for actionIdentifier: String) -> RestartChoice {
         switch actionIdentifier {
         case restartActionID: return .restartNow
@@ -40,18 +41,23 @@ enum UpdateNotifier {
         }
     }
 
-    /// Add (or refresh) the notification category.  The category is what makes
-    /// the "Restart Now" and "Do it later" buttons appear on the notification.
-    static func configureCategories(_ center: UNUserNotificationCenter) {
-        let restart = UNNotificationAction(identifier: restartActionID, title: restartTitle, options: [])
-        let later = UNNotificationAction(identifier: doItLaterActionID, title: doItLaterTitle, options: [])
-        let category = UNNotificationCategory(
+    /// The category with one action.  A single action is shown as a visible
+    /// button on the notification; adding "Do it later" here would push both
+    /// actions into the hidden "Options" menu.
+    static func makeCategory() -> UNNotificationCategory {
+        let reboot = UNNotificationAction(identifier: restartActionID, title: restartTitle, options: [])
+        return UNNotificationCategory(
             identifier: categoryID,
-            actions: [restart, later],
+            actions: [reboot],
             intentIdentifiers: [],
             options: [.customDismissAction]
         )
-        center.setNotificationCategories([category])
+    }
+
+    /// Add (or refresh) the notification category.  The category is what makes
+    /// the "Reboot Now" button appear on the notification.
+    static func configureCategories(_ center: UNUserNotificationCenter) {
+        center.setNotificationCategories([makeCategory()])
     }
 
     /// Prepare the background worker to post update notifications and receive
@@ -143,7 +149,7 @@ enum UpdateNotifier {
         let label = version ?? UpdateChecker.loadState().installedVersion ?? "update"
         switch choice {
         case .restartNow:
-            AppLog.log("Restart now chosen from update notification", source: "agent")
+            AppLog.log("Reboot now chosen from update notification", source: "agent")
             DispatchQueue.global(qos: .userInitiated).async {
                 UpdateChecker.restartNow()
             }
@@ -152,7 +158,7 @@ enum UpdateNotifier {
         case .dismissed:
             AppLog.log("Update notification dismissed; restart postponed after installing \(label)", source: "agent")
         case .opened:
-            AppLog.log("Update notification opened without choosing Restart Now; restart postponed after installing \(label)", source: "agent")
+            AppLog.log("Update notification opened without choosing Reboot Now; restart postponed after installing \(label)", source: "agent")
         case .unknown:
             AppLog.log("Update notification returned an unknown action; restart postponed", source: "agent")
         }

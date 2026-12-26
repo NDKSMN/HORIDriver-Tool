@@ -2,11 +2,11 @@ import SwiftUI
 import AppKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    // Register the notification delegate and actions at launch so a click
+    // Register the notification delegate and action at launch so a click
     // that macOS delivers to the open app window still reaches the handler.
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Demo mode is a preview only: do not register for notifications or
-        // handle a Restart Now action.
+        // handle a Reboot Now action.
         if !CommandLine.arguments.contains("--demo") {
             UpdateNotifier.setUp()
         }
