@@ -101,8 +101,9 @@ enum UpdateChecker {
             scalar.properties.generalCategory != .control && scalar != "\u{2028}" && scalar != "\u{2029}"
         }))
         v = trimUnicodeWhitespace(v)
-        if v.lowercased().hasPrefix("v") { v.removeFirst() }
-        return trimUnicodeWhitespace(v)
+        var vScalars = Array(v.unicodeScalars)
+        if let first = vScalars.first, first == "v" || first == "V" { vScalars.removeFirst() }
+        return trimUnicodeWhitespace(String(String.UnicodeScalarView(vScalars)))
     }
 
     private struct VersionParts {
@@ -637,8 +638,7 @@ enum UpdateChecker {
         PB=/usr/libexec/PlistBuddy
         if [ -n "$EXPECTED_VERSION" ]; then
             GOT_VER="$("$PB" -c "Print :CFBundleShortVersionString" "$SNAP/Contents/Info.plist" 2>/dev/null || true)"
-            GOT_VER="$(printf '%s' "$GOT_VER" | /usr/bin/perl -CSD -pe 's/[\\p{Cc}\\x{2028}\\x{2029}]+//g; s/^\\p{White_Space}+//; s/\\p{White_Space}+$//; s/^[vV]//; s/^\\p{White_Space}+//; s/\\p{White_Space}+$//')"
-            GOT_VER="${GOT_VER#v}"; GOT_VER="${GOT_VER#V}"
+            GOT_VER="$(printf '%s' "$GOT_VER" | /usr/bin/perl -CSD -0777 -pe 's/[\\p{Cc}\\x{2028}\\x{2029}]+//g; s/^\\p{White_Space}+//; s/\\p{White_Space}+$//; s/^[vV]//; s/^\\p{White_Space}+//; s/\\p{White_Space}+$//')"
             if [ "$GOT_VER" != "$EXPECTED_VERSION" ]; then
                 echo "The staged update version does not match the release. Nothing was installed." >&2
                 exit 32
@@ -649,8 +649,7 @@ enum UpdateChecker {
                 exit 32
             fi
             KEXT_VERSION="$("$PB" -c "Print :CFBundleShortVersionString" "$SNAP/Contents/Resources/HORIGIPWheel.kext/Contents/Info.plist" 2>/dev/null || true)"
-            KEXT_VERSION="$(printf '%s' "$KEXT_VERSION" | /usr/bin/perl -CSD -pe 's/[\\p{Cc}\\x{2028}\\x{2029}]+//g; s/^\\p{White_Space}+//; s/\\p{White_Space}+$//; s/^[vV]//; s/^\\p{White_Space}+//; s/\\p{White_Space}+$//')"
-            KEXT_VERSION="${KEXT_VERSION#v}"; KEXT_VERSION="${KEXT_VERSION#V}"
+            KEXT_VERSION="$(printf '%s' "$KEXT_VERSION" | /usr/bin/perl -CSD -0777 -pe 's/[\\p{Cc}\\x{2028}\\x{2029}]+//g; s/^\\p{White_Space}+//; s/\\p{White_Space}+$//; s/^[vV]//; s/^\\p{White_Space}+//; s/\\p{White_Space}+$//')"
             if [ "$KEXT_VERSION" != "$EXPECTED_VERSION" ]; then
                 echo "The staged update kext version does not match the release. Nothing was installed." >&2
                 exit 32

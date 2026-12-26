@@ -656,6 +656,9 @@ mod tests {
         assert_eq!(compare_versions("v1.2", "1.2.0"), 0);
         assert_eq!(compare_versions_simple("1.0.1", "1.0.0"), 1);
         assert_eq!(normalize_version(" v1.0.0 "), "1.0.0");
+        assert_eq!(normalize_version("vv1.0.2"), "v1.0.2");
+        assert_eq!(normalize_version("v\u{0301}1.0.2"), "\u{0301}1.0.2");
+        assert_eq!(normalize_version("\u{200B}1.0.2\u{200B}"), "\u{200B}1.0.2\u{200B}");
         // Empty dot parts are skipped, like Swift's split(separator: ".").
         assert_eq!(compare_versions_simple(".5", "1.0.0"), 1);
         assert_eq!(compare_versions_simple(".1", "1.0.0"), 0);

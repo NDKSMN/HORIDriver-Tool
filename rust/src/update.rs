@@ -547,8 +547,7 @@ fi
 PB=/usr/libexec/PlistBuddy
 if [ -n "$EXPECTED_VERSION" ]; then
     GOT_VER="$("$PB" -c "Print :CFBundleShortVersionString" "$SNAP/Contents/Info.plist" 2>/dev/null || true)"
-    GOT_VER="$(printf '%s' "$GOT_VER" | /usr/bin/perl -CSD -pe 's/[\p{{Cc}}\x{{2028}}\x{{2029}}]+//g; s/^\p{{White_Space}}+//; s/\p{{White_Space}}+$//; s/^[vV]//; s/^\p{{White_Space}}+//; s/\p{{White_Space}}+$//')"
-    GOT_VER="${{GOT_VER#v}}"; GOT_VER="${{GOT_VER#V}}"
+    GOT_VER="$(printf '%s' "$GOT_VER" | /usr/bin/perl -CSD -0777 -pe 's/[\p{{Cc}}\x{{2028}}\x{{2029}}]+//g; s/^\p{{White_Space}}+//; s/\p{{White_Space}}+$//; s/^[vV]//; s/^\p{{White_Space}}+//; s/\p{{White_Space}}+$//')"
     if [ "$GOT_VER" != "$EXPECTED_VERSION" ]; then
         echo "The staged update version does not match the release. Nothing was installed." >&2
         exit 32
@@ -559,8 +558,7 @@ if [ -n "$EXPECTED_VERSION" ]; then
         exit 32
     fi
     KEXT_VERSION="$("$PB" -c "Print :CFBundleShortVersionString" "$SNAP/Contents/Resources/HORIGIPWheel.kext/Contents/Info.plist" 2>/dev/null || true)"
-    KEXT_VERSION="$(printf '%s' "$KEXT_VERSION" | /usr/bin/perl -CSD -pe 's/[\p{{Cc}}\x{{2028}}\x{{2029}}]+//g; s/^\p{{White_Space}}+//; s/\p{{White_Space}}+$//; s/^[vV]//; s/^\p{{White_Space}}+//; s/\p{{White_Space}}+$//')"
-    KEXT_VERSION="${{KEXT_VERSION#v}}"; KEXT_VERSION="${{KEXT_VERSION#V}}"
+    KEXT_VERSION="$(printf '%s' "$KEXT_VERSION" | /usr/bin/perl -CSD -0777 -pe 's/[\p{{Cc}}\x{{2028}}\x{{2029}}]+//g; s/^\p{{White_Space}}+//; s/\p{{White_Space}}+$//; s/^[vV]//; s/^\p{{White_Space}}+//; s/\p{{White_Space}}+$//')"
     if [ "$KEXT_VERSION" != "$EXPECTED_VERSION" ]; then
         echo "The staged update kext version does not match the release. Nothing was installed." >&2
         exit 32
@@ -983,7 +981,8 @@ mod tests {
         assert!(script.contains(&digest));
         assert!(script.contains("GOT=\"$(digest_tree \"$SNAP\")\""));
         assert!(script.contains("exit 29") && script.contains("exit 30"));
-        assert!(script.contains("perl -CSD -pe 's/[\\p{Cc}\\x{2028}\\x{2029}]+//g;"));
+        assert!(script.contains("perl -CSD -0777 -pe 's/[\\p{Cc}\\x{2028}\\x{2029}]+//g;"));
+        assert!(!script.contains("GOT_VER#v") && !script.contains("KEXT_VERSION#v"));
         assert!(script.contains("mktemp -d") && script.contains("! -type f ! -type d"));
         let snapshot = script.find("cp -R \"$NEWAPP\" \"$SNAP\"").unwrap();
         let check = script.find("digest_tree \"$SNAP\"").unwrap();
