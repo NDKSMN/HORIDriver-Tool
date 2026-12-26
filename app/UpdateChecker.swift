@@ -208,10 +208,18 @@ enum UpdateChecker {
         )
     }
 
+    /// A file URL is allowed only for local test hooks: no remote host and an
+    /// absolute path.  `file://evil/tmp/x` must not read as a local file.
+    static func isLocalFileURL(_ url: URL) -> Bool {
+        guard url.isFileURL, url.path.hasPrefix("/") else { return false }
+        let host = (url.host ?? "").lowercased()
+        return host.isEmpty || host == "localhost"
+    }
+
     static func fetchLatestRelease() -> ReleaseInfo? {
         let url = UpdateConfig.releasesURL
         if url.isFileURL {
-            guard let data = try? Data(contentsOf: url) else { return nil }
+            guard isLocalFileURL(url), let data = try? Data(contentsOf: url) else { return nil }
             return parseRelease(data)
         }
         // Network URLs must be HTTPS.
@@ -278,6 +286,9 @@ enum UpdateChecker {
 
         let zipURL = stagedZipURL
         if assetURL.isFileURL {
+            guard isLocalFileURL(assetURL) else {
+                return "download failed: the update file URL is not a local file"
+            }
             do {
                 try FileManager.default.copyItem(at: assetURL, to: zipURL)
             } catch {
@@ -374,8 +385,14 @@ enum UpdateChecker {
         let plistPath = stagedAppURL.appendingPathComponent("Contents/Info.plist").path
         guard let plistData = FileManager.default.contents(atPath: plistPath),
               let plist = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any],
-              let stagedVersion = (plist["CFBundleShortVersionString"] as? String) else {
+              let rawVersion = (plist["CFBundleShortVersionString"] as? String) else {
             return "the downloaded update does not contain \(appName) (expected HORIDriver Tool.app at the top of the zip)"
+        }
+        // Normalize before comparing, saving and logging: control characters
+        // in a version string must never reach logs or notifications.
+        let stagedVersion = normalize(rawVersion)
+        guard !stagedVersion.isEmpty else {
+            return "the downloaded update has an invalid version"
         }
         guard compareVersions(stagedVersion, release.version) == 0 else {
             return "the downloaded app version \(stagedVersion) does not match release \(release.version)"
@@ -438,7 +455,7 @@ enum UpdateChecker {
         // update: do not try to install it, download it again instead.
         guard stagedDigest() != nil else { return nil }
         guard let raw = try? String(contentsOf: stagedVersionURL, encoding: .utf8) else { return nil }
-        let version = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let version = normalize(raw)
         return version.isEmpty ? nil : version
     }
 
@@ -560,6 +577,10 @@ enum UpdateChecker {
             echo "The staged update changed after it was checked. Nothing was installed." >&2
             exit 29
         fi
+        # Strip ACLs and extended attributes from the downloaded files before
+        # they reach /Applications or /Library/Extensions.
+        /bin/chmod -R -N "$SNAP" 2>/dev/null || true
+        /usr/bin/xattr -cr "$SNAP" 2>/dev/null || true
         # Stop the window app so the bundle can be replaced.  Keep the
         # background agent (--background-agent) alive: it shows the message.
         for pid in $(/usr/bin/pgrep -x HORIDriverTool 2>/dev/null); do
@@ -574,11 +595,15 @@ enum UpdateChecker {
         /usr/bin/ditto "$SNAP" "$APP" || exit 22
         /usr/sbin/chown -R root:wheel "$APP" || exit 23
         /bin/chmod -R 755 "$APP" || exit 24
+        /bin/chmod -R -N "$APP" 2>/dev/null || true
+        /usr/bin/xattr -cr "$APP" 2>/dev/null || true
         if [ -d "$KEXT" ]; then
             /bin/rm -rf /Library/Extensions/HORIGIPWheel.kext || exit 25
             /bin/cp -R "$KEXT" /Library/Extensions/HORIGIPWheel.kext || exit 26
             /usr/sbin/chown -R root:wheel /Library/Extensions/HORIGIPWheel.kext || exit 27
             /bin/chmod -R 755 /Library/Extensions/HORIGIPWheel.kext || exit 28
+            /bin/chmod -R -N /Library/Extensions/HORIGIPWheel.kext 2>/dev/null || true
+            /usr/bin/xattr -cr /Library/Extensions/HORIGIPWheel.kext 2>/dev/null || true
             /usr/bin/kmutil load -z -p /Library/Extensions/HORIGIPWheel.kext 2>&1 || true
         fi
         /bin/rm -rf \(shellQuote(stagingDir.path)) 2>/dev/null || true
@@ -630,6 +655,17 @@ enum UpdateChecker {
         return (status, output)
     }
 
+    /// Run a shell script as root through osascript.  The script is base64
+    /// encoded inside the command and piped to bash from stdin, so no script
+    /// file is written to a user-writable temp folder that another process
+    /// could swap while the admin prompt is open.
+    static func runScriptAsAdmin(_ script: String, timeout: TimeInterval) -> (status: Int32, output: String) {
+        let encoded = Data(script.utf8).base64EncodedString()
+        let shellCommand = "printf %s \(encoded) | /usr/bin/base64 -D | /bin/bash 2>&1"
+        let appleScript = "do shell script \(appleScriptLiteral(shellCommand)) with administrator privileges"
+        return runAppleScriptProcess(appleScript, timeout: timeout)
+    }
+
     /// Install the staged app + kext through one admin prompt.  Returns true
     /// only when the script finished and printed "install-ok".  The prompt is
     /// given up to 5 minutes; after that the worker keeps running.
@@ -640,18 +676,7 @@ enum UpdateChecker {
             AppLog.log("Staged update digest is missing; download the update again", source: "agent")
             return false
         }
-        let scriptPath = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-            .appendingPathComponent("horidriver_update_\(getpid())_\(UUID().uuidString).sh").path
-        do {
-            try writePrivateScript(makeInstallScript(), to: scriptPath)
-        } catch {
-            AppLog.log("Could not write update script: \(error.localizedDescription)", source: "agent")
-            return false
-        }
-        defer { try? FileManager.default.removeItem(atPath: scriptPath) }
-        let shellCommand = "/bin/bash " + shellQuote(scriptPath) + " 2>&1"
-        let appleScript = "do shell script \(appleScriptLiteral(shellCommand)) with administrator privileges"
-        let result = runAppleScriptProcess(appleScript, timeout: 300)
+        let result = runScriptAsAdmin(makeInstallScript(), timeout: 300)
         let out = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
         AppLog.log("Update install output (status \(result.status)): \(out.isEmpty ? "(none)" : out)", source: "agent")
         return result.status == 0 && out.contains("install-ok")
@@ -695,18 +720,13 @@ enum UpdateAgent {
             }
         }
 
-        // An update that is already downloaded (for example the agent quit
-        // before the admin prompt finished): install it without downloading again.
-        if let staged = UpdateChecker.stagedVersion(), state.installedVersion != staged {
-            let waitOver = state.lastAttemptVersion != staged ||
-                (state.lastAttemptAt.map { now.timeIntervalSince($0) > 30 * 60 } ?? true)
-            if waitOver {
-                if install(staged: staged, state: &state) { return }
-            }
-        }
-
-        // 4-hour release check.
-        if let last = state.lastCheck, now.timeIntervalSince(last) < UpdateConfig.checkInterval {
+        // 4-hour release check.  A staged copy is never trusted on its own: if
+        // one exists, check the release feed now and download it again so it
+        // is validated fresh before any admin prompt.  A lastCheck in the
+        // future (clock change) must not pause checks.
+        let hadStaged = UpdateChecker.stagedVersion() != nil
+        if let last = state.lastCheck, last <= now,
+           now.timeIntervalSince(last) < UpdateConfig.checkInterval, !hadStaged {
             return
         }
         state.lastCheck = now
@@ -715,6 +735,10 @@ enum UpdateAgent {
         guard let release = UpdateChecker.fetchLatestRelease() else {
             AppLog.log("Update check: could not read the release feed; retrying in 15 minutes", source: "agent")
             // Try again sooner than 4 hours when the network or GitHub is down.
+            if hadStaged {
+                UpdateChecker.clearStaging()
+                state.stagedVersion = nil
+            }
             state.lastCheck = now.addingTimeInterval(15 * 60 - UpdateConfig.checkInterval)
             UpdateChecker.saveState(state)
             return
@@ -725,26 +749,30 @@ enum UpdateAgent {
         let kextNeeds = installedKext.map { UpdateChecker.isNewer(release.version, than: $0) } ?? false
         AppLog.log("Update check: app \(UpdateChecker.currentVersion), kext \(installedKext ?? "not installed"), latest \(release.version)", source: "agent")
 
-        guard appNeeds || kextNeeds else { return }
+        guard appNeeds || kextNeeds else {
+            if hadStaged || UpdateChecker.stagedVersion() != nil {
+                UpdateChecker.clearStaging()
+                state.stagedVersion = nil
+                UpdateChecker.saveState(state)
+            }
+            return
+        }
         if state.installedVersion == release.version && !kextNeeds {
             AppLog.log("Update \(release.version) is installed and waits for a restart", source: "agent")
             return
         }
 
         AppLog.log("Update \(release.version) found (app: \(appNeeds), kext: \(kextNeeds)); downloading", source: "agent")
-        var staged = UpdateChecker.stagedVersion()
-        if staged == nil || UpdateChecker.compareVersions(staged!, release.version) != 0 {
-            UpdateChecker.clearStaging()
-            state.stagedVersion = nil
-            UpdateChecker.saveState(state)
-            if let error = UpdateChecker.downloadAndStage(release, allowSameAsCurrent: UpdateChecker.compareVersions(release.version, UpdateChecker.currentVersion) == 0) {
-                AppLog.log("Update \(release.version) download failed: \(error)", source: "agent")
-                return
-            }
-            staged = UpdateChecker.stagedVersion()
-            state.stagedVersion = staged
-            UpdateChecker.saveState(state)
+        UpdateChecker.clearStaging()
+        state.stagedVersion = nil
+        UpdateChecker.saveState(state)
+        if let error = UpdateChecker.downloadAndStage(release, allowSameAsCurrent: UpdateChecker.compareVersions(release.version, UpdateChecker.currentVersion) == 0) {
+            AppLog.log("Update \(release.version) download failed: \(error)", source: "agent")
+            return
         }
+        let staged = UpdateChecker.stagedVersion()
+        state.stagedVersion = staged
+        UpdateChecker.saveState(state)
         guard let ready = staged else { return }
         _ = install(staged: ready, state: &state)
     }

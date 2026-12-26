@@ -421,10 +421,10 @@ impl Model {
     fn update_config(&mut self, mutate: impl FnOnce(&mut HoriConfig), bump_epoch: bool) {
         let mut c = self.config.clone();
         mutate(&mut c);
-        if c == self.config {
-            return;
-        }
         c.generation = self.config.generation;
+        // Every edit (including raw IPC patches) must stay inside the ranges
+        // the driver accepts, with only valid remap destinations.
+        c = c.sanitized();
         if c == self.config {
             return;
         }
@@ -669,7 +669,13 @@ impl Model {
         store::app_log("Restart requested from app");
         std::thread::spawn(|| {
             let script = "do shell script \"(sleep 1; /sbin/shutdown -r now) >/dev/null 2>&1 &\" with administrator privileges";
-            let _ = store::run_osascript(script);
+            let (status, output) = crate::update::run_osascript_timeout(script, 120);
+            let out = output.trim().to_string();
+            store::app_log(&format!(
+                "Restart request finished (status {}{})",
+                status,
+                if out.is_empty() { String::new() } else { format!(": {}", out) }
+            ));
         });
     }
 
@@ -895,13 +901,15 @@ fn install_menu_bar() {
 }
 
 pub fn run_gui() -> wry::Result<()> {
-    // Register the notification delegate and actions at launch so a click
-    // that macOS delivers to the open app window still reaches the handler.
-    if objc2_foundation::NSBundle::mainBundle().bundleIdentifier().is_some() {
-        crate::notify::setup();
-    }
     let args: Vec<String> = std::env::args_os().map(|a| a.to_string_lossy().into_owned()).collect();
     let demo = args.iter().any(|a| a == "--demo");
+    // Register the notification delegate and actions at launch so a click
+    // that macOS delivers to the open app window still reaches the handler.
+    // Demo mode is a preview only: it must not register for notifications or
+    // handle a Restart Now action.
+    if !demo && objc2_foundation::NSBundle::mainBundle().bundleIdentifier().is_some() {
+        crate::notify::setup();
+    }
     let skip_setup = args.iter().any(|a| a == "--skip-setup");
     let start_tab: &'static str = args
         .iter()

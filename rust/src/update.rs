@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use crate::driver;
 use crate::models::{compare_versions, is_newer, normalize_version};
@@ -185,12 +185,16 @@ fn file_url_path(url: &str) -> Option<PathBuf> {
     if let Some(cut) = rest.find(|c| c == '?' || c == '#') {
         rest = &rest[..cut];
     }
-    // `file://localhost/tmp/x` means `/tmp/x`.
+    // `file://localhost/tmp/x` means `/tmp/x`.  Any other host (for example
+    // `file://evil/tmp/x`) is not a local file.
     {
         let rb = rest.as_bytes();
         if rb.len() > 9 && rb[..9].eq_ignore_ascii_case(b"localhost") && rb[9] == b'/' {
             rest = &rest[9..];
         }
+    }
+    if !rest.starts_with('/') {
+        return None;
     }
     let bytes = rest.as_bytes();
     let hex = |b: u8| -> Option<u8> {
@@ -219,8 +223,12 @@ fn file_url_path(url: &str) -> Option<PathBuf> {
 }
 
 /// Network URLs must be HTTPS; only the test feed override may use file://.
+/// Schemes are case-insensitive.
 fn network_url_ok(url: &str) -> bool {
-    url.starts_with("https://")
+    url.as_bytes()
+        .get(..8)
+        .map(|p| p.eq_ignore_ascii_case(b"https://"))
+        .unwrap_or(false)
 }
 
 pub fn fetch_latest_release() -> Option<ReleaseInfo> {
@@ -375,8 +383,14 @@ fn stage_inner(release: &ReleaseInfo, asset_url: &str, allow_same_as_current: bo
     }
 
     let plist_path = staged_app_url().join("Contents/Info.plist");
-    let staged_version = store::plist_string(&plist_path, "CFBundleShortVersionString")
+    let raw_version = store::plist_string(&plist_path, "CFBundleShortVersionString")
         .ok_or_else(|| format!("the downloaded update does not contain {} (expected HORIDriver Tool.app at the top of the zip)", APP_NAME))?;
+    // Normalize before comparing, saving and logging: control characters in a
+    // version string must never reach logs or notifications.
+    let staged_version = normalize_version(&raw_version);
+    if staged_version.is_empty() {
+        return Err("the downloaded update has an invalid version".to_string());
+    }
     if compare_versions(&staged_version, &release.version) != 0 {
         return Err(format!("the downloaded app version {} does not match release {}", staged_version, release.version));
     }
@@ -420,7 +434,7 @@ pub fn staged_version() -> Option<String> {
     // update: do not try to install it, download it again instead.
     staged_digest()?;
     let raw = fs::read_to_string(staged_version_url()).ok()?;
-    let version = raw.trim().to_string();
+    let version = normalize_version(&raw);
     if version.is_empty() {
         None
     } else {
@@ -486,6 +500,10 @@ if [ -z "{digest}" ] || [ "$GOT" != "{digest}" ]; then
     echo "The staged update changed after it was checked. Nothing was installed." >&2
     exit 29
 fi
+# Strip ACLs and extended attributes from downloaded files before they
+# reach /Applications or /Library/Extensions.
+/bin/chmod -R -N "$SNAP" 2>/dev/null || true
+/usr/bin/xattr -cr "$SNAP" 2>/dev/null || true
 # Stop the window app so the bundle can be replaced.  Keep the
 # background agent (--background-agent) alive: it shows the message.
 for pid in $(/usr/bin/pgrep -x HORIDriverTool 2>/dev/null); do
@@ -500,11 +518,15 @@ done
 /usr/bin/ditto "$SNAP" "$APP" || exit 22
 /usr/sbin/chown -R root:wheel "$APP" || exit 23
 /bin/chmod -R 755 "$APP" || exit 24
+/bin/chmod -R -N "$APP" 2>/dev/null || true
+/usr/bin/xattr -cr "$APP" 2>/dev/null || true
 if [ -d "$KEXT" ]; then
     /bin/rm -rf /Library/Extensions/HORIGIPWheel.kext || exit 25
     /bin/cp -R "$KEXT" /Library/Extensions/HORIGIPWheel.kext || exit 26
     /usr/sbin/chown -R root:wheel /Library/Extensions/HORIGIPWheel.kext || exit 27
     /bin/chmod -R 755 /Library/Extensions/HORIGIPWheel.kext || exit 28
+    /bin/chmod -R -N /Library/Extensions/HORIGIPWheel.kext 2>/dev/null || true
+    /usr/bin/xattr -cr /Library/Extensions/HORIGIPWheel.kext 2>/dev/null || true
     /usr/bin/kmutil load -z -p /Library/Extensions/HORIGIPWheel.kext 2>&1 || true
 fi
 /bin/rm -rf {staging} 2>/dev/null || true
@@ -519,10 +541,44 @@ exit 0
     )
 }
 
+fn base64_encode(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity((bytes.len() + 2) / 3 * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = *chunk.get(1).unwrap_or(&0) as u32;
+        let b2 = *chunk.get(2).unwrap_or(&0) as u32;
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 { TABLE[((n >> 6) & 63) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 2 { TABLE[(n & 63) as usize] as char } else { '=' });
+    }
+    out
+}
+
+/// Run a shell script as root through osascript.  The script is encoded in the
+/// command and piped to bash from stdin, so no script file sits in a
+/// user-writable temp folder that another process could swap while the prompt
+/// is open.
+pub(crate) fn run_script_as_admin(script: &str, timeout_secs: u64) -> (i32, String) {
+    let command = format!(
+        "printf %s {} | /usr/bin/base64 -D | /bin/bash 2>&1",
+        base64_encode(script.as_bytes())
+    );
+    let apple_script = format!(
+        "do shell script {} with administrator privileges",
+        apple_script_literal(&command)
+    );
+    run_osascript_timeout(&apple_script, timeout_secs)
+}
+
 /// Run osascript with a timeout so an ignored password prompt can never
 /// block the worker forever.  Returns (status, output); status -1 means
-/// launch failure or timeout.
+/// launch failure or timeout.  Pipes are drained on reader threads while the
+/// child runs, so more than 64 KB of output cannot deadlock it.
 pub(crate) fn run_osascript_timeout(script: &str, timeout_secs: u64) -> (i32, String) {
+    use std::io::Read;
     let mut child = match std::process::Command::new("/usr/bin/osascript")
         .arg("-e")
         .arg(script)
@@ -533,29 +589,52 @@ pub(crate) fn run_osascript_timeout(script: &str, timeout_secs: u64) -> (i32, St
         Ok(c) => c,
         Err(e) => return (-1, format!("could not run osascript: {}", e)),
     };
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let out_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut pipe) = stdout {
+            let _ = pipe.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let err_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut pipe) = stderr {
+            let _ = pipe.read_to_end(&mut buf);
+        }
+        buf
+    });
     let start = Instant::now();
-    loop {
+    let status = loop {
         match child.try_wait() {
-            Ok(Some(_)) => break,
+            Ok(Some(status)) => break Some(status),
             Ok(None) => {
                 if start.elapsed() >= Duration::from_secs(timeout_secs) {
                     let _ = child.kill();
                     let _ = child.wait();
-                    return (-1, format!("timed out after {} seconds", timeout_secs));
+                    break None;
                 }
                 std::thread::sleep(Duration::from_millis(50));
             }
-            Err(e) => return (-1, e.to_string()),
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = out_reader.join();
+                let _ = err_reader.join();
+                return (-1, e.to_string());
+            }
         }
-    }
-    match child.wait_with_output() {
-        Ok(out) => {
-            let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
-            text.push_str(&String::from_utf8_lossy(&out.stderr));
-            (out.status.code().unwrap_or(-1), text)
-        }
-        Err(e) => (-1, e.to_string()),
-    }
+    };
+    let out = out_reader.join().unwrap_or_default();
+    let err = err_reader.join().unwrap_or_default();
+    let status = match status {
+        Some(s) => s,
+        None => return (-1, format!("timed out after {} seconds", timeout_secs)),
+    };
+    let mut text = String::from_utf8_lossy(&out).into_owned();
+    text.push_str(&String::from_utf8_lossy(&err));
+    (status.code().unwrap_or(-1), text)
 }
 
 /// Install the staged app + kext through one admin prompt.  Returns true
@@ -567,47 +646,15 @@ pub fn install_staged() -> bool {
         store::agent_log("Staged update digest is missing; download the update again");
         return false;
     }
-    // Unpredictable name and O_EXCL creation: never follow a pre-made link.
     let script = make_install_script();
-    let mut chosen: Option<PathBuf> = None;
-    for attempt in 0..3u32 {
-        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-        let candidate = store::temp_dir().join(format!(
-            "horidriver_update_{}_{}_{}.sh",
-            std::process::id(),
-            nanos,
-            attempt
-        ));
-        match store::write_private_script(&script, &candidate) {
-            Ok(()) => {
-                chosen = Some(candidate);
-                break;
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => {
-                store::agent_log(&format!("Could not write update script: {}", e));
-                return false;
-            }
-        }
-    }
-    let script_path = match chosen {
-        Some(p) => p,
-        None => {
-            store::agent_log("Could not write update script: temporary file name collision");
-            return false;
-        }
-    };
-    let shell_command = format!("/bin/bash {} 2>&1", shell_quote(&script_path.to_string_lossy()));
-    let apple_script = format!("do shell script {} with administrator privileges", apple_script_literal(&shell_command));
-    let result = run_osascript_timeout(&apple_script, 300);
-    let _ = fs::remove_file(&script_path);
-    let out = result.1.trim().to_string();
+    let (status, output) = run_script_as_admin(&script, 300);
+    let out = output.trim().to_string();
     store::agent_log(&format!(
         "Update install output (status {}): {}",
-        result.0,
+        status,
         if out.is_empty() { "(none)".to_string() } else { out.clone() }
     ));
-    result.0 == 0 && out.contains("install-ok")
+    status == 0 && out.contains("install-ok")
 }
 
 /// Restart the Mac after an update (asks for the admin password once more).
@@ -650,26 +697,13 @@ pub fn tick_if_due() {
         }
     }
 
-    // An update that is already downloaded (for example the agent quit
-    // before the admin prompt finished): install it without downloading again.
-    if let Some(staged) = staged_version() {
-        if state.installed_version.as_deref() != Some(staged.as_str()) {
-            let wait_over = state.last_attempt_version.as_deref() != Some(staged.as_str())
-                || state
-                    .last_attempt_at
-                    .as_deref()
-                    .and_then(store::parse_iso8601)
-                    .map(|t| now - t > 30.0 * 60.0)
-                    .unwrap_or(true);
-            if wait_over && install(&staged, &mut state) {
-                return;
-            }
-        }
-    }
-
-    // 4-hour release check.
+    // 4-hour release check.  A staged copy is never trusted on its own: if one
+    // exists, check the release feed now and download it again so it is
+    // validated fresh before any admin prompt.  A lastCheck in the future
+    // (clock change) must not pause checks.
+    let had_staged = staged_version().is_some();
     if let Some(last) = last_check_time(&state) {
-        if now - last < UpdateConfig::CHECK_INTERVAL {
+        if last <= now && now - last < UpdateConfig::CHECK_INTERVAL && !had_staged {
             return;
         }
     }
@@ -681,6 +715,10 @@ pub fn tick_if_due() {
         None => {
             store::agent_log("Update check: could not read the release feed; retrying in 15 minutes");
             // Try again sooner than 4 hours when the network or GitHub is down.
+            if had_staged {
+                clear_staging();
+                state.staged_version = None;
+            }
             state.last_check = Some(store::iso8601_utc(now + 15.0 * 60.0 - UpdateConfig::CHECK_INTERVAL));
             save_state(&state);
             return;
@@ -698,6 +736,11 @@ pub fn tick_if_due() {
     ));
 
     if !(app_needs || kext_needs) {
+        if had_staged || staged_version().is_some() {
+            clear_staging();
+            state.staged_version = None;
+            save_state(&state);
+        }
         return;
     }
     if state.installed_version.as_deref() == Some(release.version.as_str()) && !kext_needs {
@@ -709,19 +752,16 @@ pub fn tick_if_due() {
         "Update {} found (app: {}, kext: {}); downloading",
         release.version, app_needs, kext_needs
     ));
-    let mut staged = staged_version();
-    if staged.as_deref().map(|s| compare_versions(s, &release.version) != 0).unwrap_or(true) {
-        clear_staging();
-        state.staged_version = None;
-        save_state(&state);
-        if let Err(error) = download_and_stage(&release, compare_versions(&release.version, &current_version()) == 0) {
-            store::agent_log(&format!("Update {} download failed: {}", release.version, error));
-            return;
-        }
-        staged = staged_version();
-        state.staged_version = staged.clone();
-        save_state(&state);
+    clear_staging();
+    state.staged_version = None;
+    save_state(&state);
+    if let Err(error) = download_and_stage(&release, compare_versions(&release.version, &current_version()) == 0) {
+        store::agent_log(&format!("Update {} download failed: {}", release.version, error));
+        return;
     }
+    let staged = staged_version();
+    state.staged_version = staged.clone();
+    save_state(&state);
     if let Some(ready) = staged {
         install(&ready, &mut state);
     }
@@ -907,10 +947,30 @@ mod tests {
     #[test]
     fn network_urls_must_be_https() {
         assert!(network_url_ok("https://github.com/a/b.zip"));
+        assert!(network_url_ok("HTTPS://github.com/a/b.zip"));
         assert!(!network_url_ok("http://github.com/a/b.zip"));
         assert!(!network_url_ok("ftp://example.com/a.zip"));
         assert!(!network_url_ok("file:///tmp/a.zip"));
         assert!(!network_url_ok(""));
+    }
+
+    #[test]
+    fn admin_scripts_are_base64_encoded_in_the_command() {
+        assert_eq!(base64_encode(b""), "");
+        assert_eq!(base64_encode(b"f"), "Zg==");
+        assert_eq!(base64_encode(b"fo"), "Zm8=");
+        assert_eq!(base64_encode(b"foo"), "Zm9v");
+        assert_eq!(base64_encode(b"hello"), "aGVsbG8=");
+        let script = base64_encode(b"#! /bin/bash\necho 'ok'\n");
+        assert!(script.chars().all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '/' || c == '='));
+    }
+
+    #[test]
+    fn file_urls_reject_remote_hosts() {
+        assert_eq!(file_url_path("file://evil/tmp/a.zip"), None);
+        assert_eq!(file_url_path("file://example.com/tmp/a.zip"), None);
+        assert_eq!(file_url_path("file://localhost.evil/tmp/a.zip"), None);
+        assert_eq!(file_url_path("file:///tmp/a.zip"), Some(PathBuf::from("/tmp/a.zip")));
     }
 
     #[test]

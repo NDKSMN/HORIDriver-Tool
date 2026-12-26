@@ -161,6 +161,11 @@ fn configure_categories(center: &UNUserNotificationCenter) {
 /// Prepare the background worker to post update notifications and receive the
 /// chosen action from the notification.
 pub fn setup() {
+    // UNUserNotificationCenter crashes in an unbundled binary.
+    if objc2_foundation::NSBundle::mainBundle().bundleIdentifier().is_none() {
+        store::agent_log("Update notification setup skipped: no app bundle identifier");
+        return;
+    }
     let center = UNUserNotificationCenter::currentNotificationCenter();
     configure_categories(&center);
     DELEGATE.with(|slot| {
@@ -180,6 +185,10 @@ pub fn setup() {
 /// notification, or ignores it and restarts later.  The first call asks macOS
 /// for notification permission; later calls use the saved answer.
 pub fn notify_update_installed(version: &str) {
+    if objc2_foundation::NSBundle::mainBundle().bundleIdentifier().is_none() {
+        store::agent_log("Update notification skipped: no app bundle identifier");
+        return;
+    }
     let center = UNUserNotificationCenter::currentNotificationCenter();
     configure_categories(&center);
     let center_for_auth = center.clone();

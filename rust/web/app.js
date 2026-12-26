@@ -645,7 +645,9 @@ function updateLive() {
 
     // Drift banner
     const center = num(cfg.steerCenter), leftLock = num(cfg.steerLeft), rightLock = num(cfg.steerRight);
-    const span = Math.max(center - leftLock, rightLock - center, 1);
+    const leftSpan = Math.max(center - leftLock, 1);
+    const rightSpan = Math.max(rightLock - center, 1);
+    const span = Math.max(leftSpan, rightSpan, 1);
     const restDist = Math.abs(rawSteer - center);
     const near = restDist < span * 0.05;
     const hasData = !!l.recent;
@@ -675,8 +677,10 @@ function updateLive() {
     setText('calRaw', 'Calibrate once if the wheel pulls to one side or does not reach full lock. Raw value now: ' + rawSteer);
     // Locks need real wheel input: with no data rawSteer is 0 and a saved
     // center far from zero would otherwise enable a lock with a bogus value.
-    const canLeft = !!l.hasInput && rawSteer < center - span * 0.10;
-    const canRight = !!l.hasInput && rawSteer > center + span * 0.10;
+    // Each side uses its own span so a narrow side does not need to reach a
+    // threshold based on the wider side.
+    const canLeft = !!l.hasInput && rawSteer < center - leftSpan * 0.10;
+    const canRight = !!l.hasInput && rawSteer > center + rightSpan * 0.10;
     const calWait = 'Waiting for wheel input.';
     setText('calD1', l.hasInput ? 'Zeroes the center. This also fixes drift.' : calWait);
     setText('calD2', !l.hasInput ? calWait : (canLeft ? 'At the left lock. Press to save this position.' : 'Turn further left until the button turns on.'));
@@ -986,7 +990,8 @@ function onDragEnd() {
   if (pendingPush) {
     const p = pendingPush;
     pendingPush = null;
-    applyPush(p, true);
+    // Do not force a full rebuild here: it would reset the scroll position.
+    applyPush(p, false);
   }
 }
 
@@ -1153,4 +1158,11 @@ document.addEventListener('scroll', function (e) {
   }
 }, true);
 
-window.addEventListener('resize', function () { updateLive(); });
+window.addEventListener('resize', function () {
+  updateLive();
+  const box = document.getElementById('logBox');
+  if (box) {
+    if (followTail) scrollLogBottom();
+    else maybeFollowShortLog();
+  }
+});

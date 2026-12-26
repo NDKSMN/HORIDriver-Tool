@@ -9,7 +9,7 @@ use std::process::Stdio;
 use crate::ffi::*;
 use crate::models::{compare_versions_simple, HoriConfig, HoriInfo, HoriState};
 use crate::store;
-use crate::store::{apple_script_literal, shell_quote};
+use crate::store::shell_quote;
 
 pub struct DriverClient {
     connection: io_connect_t,
@@ -301,11 +301,6 @@ pub fn install_source() -> Option<String> {
 
 /// Run the privileged install.  Returns Ok(()) on success, or the error text.
 pub fn install_kext(source: &str) -> Result<(), String> {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.subsec_nanos())
-        .unwrap_or(0);
-    let script_path = store::temp_dir().join(format!("horidriver_install_{}_{}.sh", std::process::id(), nanos));
     // The kext source can sit in a user-writable place: hash it now and make
     // the root script check again before it copies anything.
     let digest = store::tree_digest(std::path::Path::new(source))
@@ -332,6 +327,8 @@ if [ -n "$(/usr/bin/find "$SNAP" ! -type f ! -type d -print -quit 2>/dev/null)" 
     echo "The kext files contain links or special files. Nothing was installed." >&2
     exit 17
 fi
+/bin/chmod -R -N "$SNAP" 2>/dev/null || true
+/usr/bin/xattr -cr "$SNAP" 2>/dev/null || true
 GOT="$(digest_tree "$SNAP")"
 if [ -z "{digest}" ] || [ "$GOT" != "{digest}" ]; then
     echo "The kext files changed after they were checked. Nothing was installed." >&2
@@ -341,6 +338,8 @@ fi
 /bin/cp -R "$SNAP" "$DST" || exit 11
 /usr/sbin/chown -R root:wheel "$DST" || exit 12
 /bin/chmod -R 755 "$DST" || exit 13
+/bin/chmod -R -N "$DST" 2>/dev/null || true
+/usr/bin/xattr -cr "$DST" 2>/dev/null || true
 OUT=$(/usr/bin/kmutil load -z -p "$DST" 2>&1)
 RC=$?
 if [ -n "$OUT" ]; then echo "$OUT"; fi
@@ -354,15 +353,10 @@ exit 0
         digest = digest,
         DIGEST_FN = store::tree_digest_function()
     );
-    if let Err(e) = store::write_private_script(&script, &script_path) {
-        return Err(format!("could not write installer script: {}", e));
-    }
-
-    let shell_command = format!("/bin/bash {} 2>&1", shell_quote(&script_path.to_string_lossy()));
-    let apple_script = format!("do shell script {} with administrator privileges", apple_script_literal(&shell_command));
     // Timeout so an ignored password prompt can never block the worker forever.
-    let result = crate::update::run_osascript_timeout(&apple_script, 300);
-    let _ = std::fs::remove_file(&script_path);
+    // The script is piped to bash from the osascript command itself, so no
+    // user-writable temp file can be swapped while the prompt is open.
+    let result = crate::update::run_script_as_admin(&script, 300);
     let out = result.1.trim().to_string();
     if result.0 == 0 {
         store::app_log(&format!(

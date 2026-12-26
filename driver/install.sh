@@ -23,6 +23,8 @@ fi
 /bin/cp -R "$SRC" "$DST"
 /usr/sbin/chown -R root:wheel "$DST"
 /bin/chmod -R 755 "$DST"
+/bin/chmod -R -N "$DST" 2>/dev/null || true
+/usr/bin/xattr -cr "$DST" 2>/dev/null || true
 
 echo "=== load ==="
 /usr/bin/kmutil load -z -p "$DST" -v 2>&1

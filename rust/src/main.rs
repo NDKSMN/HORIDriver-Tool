@@ -36,6 +36,14 @@ fn main() {
         exit(2);
     }
 
+    const CLI_MODES: &[&str] = &["--background-agent", "--check-updates", "--stage-update", "--apply-config"];
+    if args.iter().any(|a| a == "--demo") {
+        if let Some(mode) = CLI_MODES.iter().find(|m| args.iter().any(|a| a == **m)) {
+            eprintln!("--demo cannot be combined with {}", mode);
+            exit(2);
+        }
+    }
+
     if args.iter().any(|a| a == "--background-agent") {
         agent::run_background_agent();
     } else if args.iter().any(|a| a == "--check-updates") {

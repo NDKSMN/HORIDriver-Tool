@@ -421,30 +421,6 @@ pub fn write_private_script(script: &str, path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Run an AppleScript through osascript.  Returns (status, output); status -1
-/// means the process could not start.
-pub fn run_osascript(script: &str) -> (i32, String) {
-    match std::process::Command::new("/usr/bin/osascript")
-        .arg("-e")
-        .arg(script)
-        .output()
-    {
-        Ok(out) => {
-            let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
-            let err = String::from_utf8_lossy(&out.stderr).into_owned();
-            if !err.trim().is_empty() {
-                text.push_str(&err);
-            }
-            (out.status.code().unwrap_or(-1), text)
-        }
-        Err(e) => (-1, format!("could not run osascript: {}", e)),
-    }
-}
-
-pub fn temp_dir() -> PathBuf {
-    std::env::temp_dir()
-}
-
 /// Shell pipeline that prints a SHA-256 digest over every regular file in a
 /// directory tree: the relative paths in byte order, then each file's hash.
 pub(crate) const TREE_DIGEST_BODY: &str = r#"cd "$1" 2>/dev/null || exit 1; /usr/bin/find . -type f -print0 | LC_ALL=C /usr/bin/sort -z | /usr/bin/xargs -0 /usr/bin/shasum -a 256 | /usr/bin/shasum -a 256 | /usr/bin/awk '{print $1}'"#;

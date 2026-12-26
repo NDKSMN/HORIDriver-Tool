@@ -459,7 +459,8 @@ bool HORIGIPWheel::handleStart(IOService *provider)
     _pipeOut = _interface->copyPipe(0x02);
     if (!_pipeOut) _pipeOut = _interface->copyPipe(0x01);
     if (!_pipeIn || !_pipeOut) {
-        LOG("missing interrupt pipes (in=%p out=%p)", _pipeIn, _pipeOut);
+        LOG("missing interrupt pipes (in=%s out=%s)",
+            _pipeIn ? "ok" : "missing", _pipeOut ? "ok" : "missing");
         return false;
     }
 
@@ -492,9 +493,9 @@ bool HORIGIPWheel::handleStart(IOService *provider)
 
     const StandardUSB::EndpointDescriptor *epIn = _pipeIn->getEndpointDescriptor();
     const StandardUSB::EndpointDescriptor *epOut = _pipeOut->getEndpointDescriptor();
-    LOG("interface opened, in=%lx(ep %02x) out=%lx(ep %02x) same=%d timer=%d",
-        (unsigned long)(uintptr_t)_pipeIn, epIn ? epIn->bEndpointAddress : 0,
-        (unsigned long)(uintptr_t)_pipeOut, epOut ? epOut->bEndpointAddress : 0,
+    LOG("interface opened, ep in=%02x out=%02x same=%d timer=%d",
+        epIn ? epIn->bEndpointAddress : 0,
+        epOut ? epOut->bEndpointAddress : 0,
         _pipeIn == _pipeOut ? 1 : 0, _txTimer ? 1 : 0);
     return true;
 }

@@ -37,6 +37,12 @@ if arguments.dropFirst().contains(where: { $0.hasPrefix("--") && $0 != "--" && !
     exit(2)
 }
 
+let cliModes = ["--background-agent", "--check-updates", "--stage-update", "--apply-config"]
+if arguments.contains("--demo"), let mode = cliModes.first(where: { arguments.contains($0) }) {
+    FileHandle.standardError.write(Data("--demo cannot be combined with \(mode)\n".utf8))
+    exit(2)
+}
+
 if arguments.contains("--background-agent") {
     BackgroundAgent.run()
 } else if arguments.contains("--check-updates") {

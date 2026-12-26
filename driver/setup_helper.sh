@@ -70,14 +70,25 @@ is_bundled_dep() {
     return 0
 }
 
+# True only for a system library path with no "." or ".." components:
+# /usr/lib/../../tmp/libevil.dylib must not count as a system library.
+is_system_dep() {
+    case "$1" in
+        /usr/lib/*|/System/Library/*) ;;
+        *) return 1 ;;
+    esac
+    case "/$1/" in
+        *"/../"*|*"/./"*) return 1 ;;
+    esac
+    return 0
+}
+
 # wheel_config may link a non-system library such as Homebrew libusb.  A root
 # daemon must never load a library from a user-writable folder: copy each
 # non-system dependency into the root-owned folder and point wheel_config at
 # the copy with @loader_path.
 while IFS= read -r dep; do
-    case "$dep" in
-        /usr/lib/*|/System/Library/*) continue ;;
-    esac
+    if is_system_dep "$dep"; then continue; fi
     if is_bundled_dep "$dep"; then continue; fi
     if [ ! -f "$dep" ]; then
         echo "missing library for wheel_config: $dep" >&2
@@ -95,10 +106,10 @@ while IFS= read -r dep; do
     # The copied library itself may only depend on system libraries.
     while IFS= read -r sub; do
         if is_bundled_dep "$sub"; then continue; fi
-        case "$sub" in
-            /usr/lib/*|/System/Library/*) ;;
-            *) echo "library $lib depends on non-system library $sub; not starting the helper" >&2; exit 1 ;;
-        esac
+        if ! is_system_dep "$sub"; then
+            echo "library $lib depends on non-system library $sub; not starting the helper" >&2
+            exit 1
+        fi
     done < <(otool_deps "$lib")
 done < <(otool_deps "$CONFIG")
 # install_name_tool invalidates the code signature: sign the copy again.
@@ -130,8 +141,10 @@ fi
 # Final check: wheel_config must only load system libraries or files that sit
 # next to it in the root-owned folder.
 while IFS= read -r dep; do
+    if is_system_dep "$dep"; then
+        continue
+    fi
     case "$dep" in
-        /usr/lib/*|/System/Library/*) ;;
         @loader_path/*)
             if ! is_bundled_dep "$dep"; then
                 echo "unsafe bundled library path for wheel_config: $dep; not starting the helper" >&2
