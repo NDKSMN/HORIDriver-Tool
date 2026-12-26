@@ -42,7 +42,7 @@
 - The **HORIDriver Tool.app** connects to the driver and lets you **remap controls**, **tune steering sensitivity**, **calibrate drift**, **test every input**, and **read logs** — and save it all back into the driver.
 - The app comes in **two editions** with the same name, icon, layout and features: the **SwiftUI edition** (`HORIDriverTool-<version>.dmg`) and the **Rust edition** (`HORIDriverTool_Rust.dmg`; Rust package names never include the version). `<version>` is the release number on the [releases page](https://github.com/NDKSMN/HORIGIPWeelMacDriver/releases/latest). Both editions are in release 1.0.1 and later releases. Pick either one. The updater only installs the zip for the same edition.
 - The app is a **drag-to-Applications DMG**. The kext ships **inside the app**, so the first open installs it straight away — nothing is downloaded during setup.
-- A tiny **background worker** starts at login with no window. It keeps your saved settings applied and checks GitHub every 4 hours for a new app + kext, installs both automatically, and tells you when to restart.
+- A tiny **background worker** starts at login with no window. It keeps your saved settings applied and checks GitHub every 4 hours for a new app + kext, installs both automatically, and posts a macOS notification when you need to restart.
 
 > **Does the app need to download the driver?** No. `HORIGIPWheel.kext` is bundled inside the app (`Contents/Resources/HORIGIPWheel.kext`). The setup screen detects whether the driver is installed, installs the bundled copy, and asks for a restart when needed. The installed copy lives at `/Library/Extensions/HORIGIPWheel.kext`.
 
@@ -76,7 +76,7 @@ Questions, test results, bug reports and team applications have a home on the **
 | 🧪 | **Live tester** | Buttons light up, pedal bars fill, steering gauge moves, raw GIP values are visible, and a drift banner tells you if the wheel rests at center. |
 | 📜 | **Driver + app logs** | Driver log ring buffer plus app log, with **Copy Logs** in one click. |
 | 💾 | **Save to driver** | The **Save** button (⌘S) applies the config to the driver and writes it to disk; the worker re-applies it after every boot and re-plug. |
-| 🔄 | **Automatic updates (app + kext)** | Worker checks GitHub Releases every 4 hours, downloads a newer app + kext in the background, installs both with one admin prompt, then shows: **“New updates are installed successfully! Please restart for changes to take effect.”** |
+| 🔄 | **Automatic updates (app + kext)** | Worker checks GitHub Releases every 4 hours, downloads a newer app + kext in the background, installs both with one admin prompt, then posts a macOS notification: **Update installed** with **Restart Now** and **Do it later** under **Options** (shown when you hover over the notification). No popup. |
 | 🌙 | **Silent background worker** | A LaunchAgent starts `HORIDriverTool --background-agent` at login. It has no window and no Dock icon. |
 | 🔌 | **Wake / re-plug recovery** | USB re-enumeration starts a fresh handshake automatically, and a watchdog resets the wheel if it goes silent. |
 
@@ -140,7 +140,7 @@ Questions, test results, bug reports and team applications have a home on the **
 |------|-------------|
 | macOS | macOS 26 (x86_64) — tested on macOS 26.6.2. The kext links against macOS 26 kernel libraries, so older macOS versions are not supported. |
 | Hardware | **Tested:** HORI Racing Wheel Overdrive for Xbox Series X (`0F0D:0152`) or Xbox One (`0F0D:0151`). **Might work on more wheels, maybe all of them — needs testing** ([help test](#wheel-compatibility-and-testing)). |
-| Permissions | Administrator password for driver install / updates (macOS asks through the normal dialog) |
+| Permissions | Administrator password for driver install / updates (macOS asks through the normal dialog). Notification permission for the update restart notice (macOS asks once). |
 | Build tools | Xcode Command Line Tools (`swiftc`, `clang`, `codesign`, `iconutil`) — no full Xcode needed |
 | Rust edition build (optional) | Rust toolchain (`cargo`, `rustc`) — needed only for the Rust edition build step in [Building from source](#building-from-source); the SwiftUI edition needs only the row above |
 | Not included | Force feedback (FFB) is not supported yet |
@@ -261,14 +261,13 @@ The **background worker** (`HORIDriverTool --background-agent`, started by the L
    - the zip is built for the same edition (`HORIEdition` in its `Info.plist`); a zip for the other edition is rejected.
    It also records a SHA-256 digest of the staged app. Before the install script stops the app or copies anything, it runs as root again and compares the digest: if the staged files changed after the check, it prints "The staged update changed after it was checked. Nothing was installed." and exits without installing.
 4. The worker then **installs the new app to `/Applications` and the new kext to `/Library/Extensions`** through one macOS administrator password prompt.
-5. On success it shows this message:
-   > **New updates are installed successfully! Please restart for changes to take effect.**
-   with **Later** and **Restart Now** buttons (default: **Restart Now**).
+5. On success it posts a normal macOS notification (no popup or dialog): title **Update installed**, body “HORIDriver Tool `<version>` is installed. Restart your Mac to use it.”, with **Restart Now** and **Do it later** under **Options** (shown when you hover over the notification).
    - **Restart Now** restarts the Mac after one more password prompt.
-   - **Later** keeps the update installed; it becomes active after your next restart.
+   - **Do it later** (or closing the notification) keeps the update installed; it becomes active after your next restart.
+   - The first time the worker posts a restart notice, macOS asks for permission to send notifications. Allow it so restart notices can appear. If notifications are off, the update stays installed and becomes active after your next restart.
 6. If the download fails, or you cancel the admin prompt, the temporary update files are removed and the next 4-hour check tries again. If GitHub cannot be reached, the worker retries after 15 minutes.
 
-No "Update now?" question is asked first — the worker downloads and installs by itself, pauses only for the macOS administrator password, and then tells you to restart. Update state lives in `~/Library/Application Support/HORIDriverTool/update_state.json`. The check can be tested from the terminal:
+No "Update now?" question is asked first — the worker downloads and installs by itself, pauses only for the macOS administrator password, and then posts the restart notification. Update state lives in `~/Library/Application Support/HORIDriverTool/update_state.json`. The check can be tested from the terminal:
 
 ```bash
 "/Applications/HORIDriver Tool.app/Contents/MacOS/HORIDriverTool" --check-updates
@@ -413,7 +412,8 @@ HORIGIPWeelMacDriver/
 │   ├── DriverClient.swift      # IOKit user client + bundled kext installer
 │   ├── AppLog.swift            # Atomic app log + saved config store
 │   ├── BackgroundAgent.swift   # Silent login worker + LaunchAgent installer
-│   ├── UpdateChecker.swift     # GitHub releases: auto download, install & restart message
+│   ├── UpdateChecker.swift     # GitHub releases: auto download, install & restart state
+│   ├── UpdateNotifier.swift    # macOS notification with Restart Now / Do it later actions
 │   ├── Models.swift            # Control list, HORIConfig, HORIState codecs
 │   ├── Views/                  # Remap, Sensitivity, Test, Logs tabs
 │   ├── main.swift              # GUI / worker / CLI entry point
@@ -438,7 +438,7 @@ HORIGIPWeelMacDriver/
 │   ├── helper/                 # wheel_config.c (libusb) + README
 │   └── setup_helper.sh         # Installs the boot helper
 ├── rust/
-│   ├── src/                    # Rust edition: main, gui (window + state), models, store, driver, update, agent, demo, ffi
+│   ├── src/                    # Rust edition: main, gui (window + state), models, store, driver, update, notify, agent, demo, ffi
 │   ├── web/                    # Rust edition UI: index.html, styles.css, app.js
 │   ├── Cargo.toml
 │   ├── build.sh                # cargo release build + app bundle assembly
@@ -465,8 +465,8 @@ HORIGIPWeelMacDriver/
 | Controls work in one game but not another | Check the **Test** tab and press **Copy Logs**. Verify the game uses standard gamepad mapping (Xbox 360 mode). |
 | Steering feels too fast in a game | **Sensitivity → Steering range** → try 360° or 540° → **Save**. |
 | Wheel pulls to one side / drifts at rest | **Test → Calibration**: rest straight → **Zero Center**; then **Set Left Lock** / **Set Right Lock**. |
-| An update was installed, but nothing changed yet | Restart the Mac — new app and kext versions only become active after a restart. The message says: “New updates are installed successfully! Please restart for changes to take effect.” |
-| No restart message after an update | Open the **Logs** tab (or `~/Library/Logs/HORIDriverTool.log`) and look for `Update check` lines. If the admin prompt was cancelled, the worker retries on the next 4-hour check. |
+| An update was installed, but nothing changed yet | Restart the Mac — new app and kext versions only become active after a restart. The notification says: **Update installed** — “HORIDriver Tool `<version>` is installed. Restart your Mac to use it.” |
+| No restart notification after an update | Allow notifications for HORIDriver Tool in **System Settings → Notifications**. Then check the **Logs** tab (or `~/Library/Logs/HORIDriverTool.log`) for `Update check` and `Update notification` lines. If the admin prompt was cancelled, the worker retries on the next 4-hour check. |
 | Game says Force Feedback unavailable | Expected — FFB is not implemented yet. |
 
 <details>
@@ -484,7 +484,7 @@ macOS kexts do not keep global settings by themselves, and apps cannot check for
 <details>
 <summary><b>Will an update install without asking?</b></summary>
 
-The worker downloads and installs new app + kext versions by itself, but macOS always asks for an administrator password before files in `/Applications` and `/Library/Extensions` are replaced. After a successful install, the worker shows the restart message. Nothing restarts until you click **Restart Now**.
+The worker downloads and installs new app + kext versions by itself, but macOS always asks for an administrator password before files in `/Applications` and `/Library/Extensions` are replaced. After a successful install, the worker posts a notification with **Restart Now** and **Do it later** under **Options**. Nothing restarts until you click **Restart Now** in that notification.
 </details>
 
 <details>

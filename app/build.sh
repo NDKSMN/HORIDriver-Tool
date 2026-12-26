@@ -31,9 +31,10 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
 swiftc -O -swift-version 5 -target x86_64-apple-macos14.0 \
   -framework SwiftUI -framework AppKit -framework IOKit -framework Combine \
+  -framework UserNotifications \
   -o "$APP/Contents/MacOS/$EXE" \
   main.swift Models.swift DriverClient.swift AppLog.swift BackgroundAgent.swift \
-  UpdateChecker.swift AppModel.swift App.swift Components.swift \
+  UpdateChecker.swift UpdateNotifier.swift AppModel.swift App.swift Components.swift \
   Views/RemapView.swift Views/SensitivityView.swift Views/TestView.swift Views/LogsView.swift
 
 cp Resources/Info.plist "$APP/Contents/Info.plist"

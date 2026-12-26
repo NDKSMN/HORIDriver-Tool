@@ -9,6 +9,7 @@ mod driver;
 mod ffi;
 mod gui;
 mod models;
+mod notify;
 mod store;
 mod update;
 

@@ -64,7 +64,6 @@ pub struct UpdateState {
 
 pub const APP_NAME: &str = "HORIDriver Tool.app";
 pub const INSTALLED_APP_PATH: &str = "/Applications/HORIDriver Tool.app";
-pub const SUCCESS_MESSAGE: &str = "New updates are installed successfully! Please restart for changes to take effect.";
 
 pub fn staged_app_url() -> PathBuf {
     store::staging_dir().join(APP_NAME)
@@ -445,8 +444,8 @@ pub fn staged_digest() -> Option<String> {
 // MARK: - Privileged install + restart
 
 /// Script that replaces the installed app + kext from the staging folder.
-/// It does NOT restart the Mac: the agent shows the restart message after
-/// this succeeds and restarts only if the user clicks "Restart Now".
+/// It does NOT restart the Mac: the agent posts a notification after this
+/// succeeds and restarts only if the user clicks "Restart Now" in it.
 /// Run as root through osascript.
 pub fn make_install_script() -> String {
     make_install_script_for(&staged_app_url(), staged_digest().as_deref().unwrap_or(""))
@@ -625,46 +624,6 @@ pub fn restart_now() {
 
 // MARK: - Background update worker
 
-pub fn run_apple_script_dialog(message: &str, buttons: &[&str], default_button: usize) -> Option<String> {
-    if buttons.is_empty() {
-        return None;
-    }
-    let escaped = message.replace('\\', "\\\\").replace('"', "\\\"");
-    let button_list: Vec<String> = buttons.iter().map(|b| format!("\"{}\"", b)).collect();
-    let def = default_button.clamp(1, buttons.len());
-    let script = format!(
-        "display dialog \"{}\" buttons {{{}}} default button {} with title \"HORIDriver Tool\" with icon note giving up after 120",
-        escaped,
-        button_list.join(", "),
-        def
-    );
-    let out = std::process::Command::new("/usr/bin/osascript")
-        .arg("-e")
-        .arg(&script)
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    dialog_answer(&String::from_utf8_lossy(&out.stdout))
-}
-
-/// Answer button from `display dialog` output.  A dialog that timed out is no
-/// answer even when the text also names the default button (`gave up:true`):
-/// that must never trigger a restart.
-fn dialog_answer(text: &str) -> Option<String> {
-    if text.contains("gave up:true") {
-        return None;
-    }
-    let marker = "button returned:";
-    let start = text.find(marker)? + marker.len();
-    let tail = &text[start..];
-    let value = tail.split(',').next().unwrap_or(tail).trim().to_string();
-    if value.is_empty() {
-        None
-    } else {
-        Some(value)
-    }
-}
-
 /// Called often (every ~2 s) by the background agent.  It only does work
 /// when a 4-hour check is due or a downloaded update is waiting to install.
 pub fn tick_if_due() {
@@ -768,8 +727,8 @@ pub fn tick_if_due() {
     }
 }
 
-/// Install the staged update, save the pending-restart state and show the
-/// restart message.  Returns true when the install succeeded.
+/// Install the staged update, save the pending-restart state and post the
+/// restart notification.  Returns true when the install succeeded.
 fn install(staged: &str, state: &mut UpdateState) -> bool {
     if install_staged() {
         // The install script also removes staging; do it here too so a
@@ -781,12 +740,7 @@ fn install(staged: &str, state: &mut UpdateState) -> bool {
         state.last_attempt_at = None;
         save_state(state);
         store::agent_log(&format!("Update {} installed; restart pending", staged));
-        let answer = run_apple_script_dialog(SUCCESS_MESSAGE, &["Later", "Restart Now"], 2);
-        if answer.as_deref() == Some("Restart Now") {
-            restart_now();
-        } else {
-            store::agent_log(&format!("Restart postponed by user after installing {}", staged));
-        }
+        crate::notify::notify_update_installed(staged);
         return true;
     }
     clear_staging();
@@ -966,16 +920,6 @@ mod tests {
         assert!(version_allowed("1.0.1", "1.0.1", true), "kext-only update may reuse the same app");
         assert!(!version_allowed("1.0.0", "1.0.1", true), "an older app is rejected even for kext-only");
         assert!(!version_allowed("1.0.0", "1.0.1", false));
-    }
-
-    #[test]
-    fn dialog_timeout_is_no_answer() {
-        assert_eq!(dialog_answer("button returned:Later"), Some("Later".to_string()));
-        assert_eq!(dialog_answer("button returned:Restart Now, gave up:false"), Some("Restart Now".to_string()));
-        assert_eq!(dialog_answer("button returned:Restart Now, gave up:true"), None);
-        assert_eq!(dialog_answer("gave up:true"), None);
-        assert_eq!(dialog_answer("button returned:"), None);
-        assert_eq!(dialog_answer(""), None);
     }
 
     fn feed(assets: &[&str]) -> Vec<u8> {

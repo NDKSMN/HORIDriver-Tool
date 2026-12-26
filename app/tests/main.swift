@@ -1,4 +1,5 @@
 import Foundation
+import UserNotifications
 
 // Self-tests for the SwiftUI edition logic.  No GUI, no driver and no network.
 // Run with: bash app/tests/run_tests.sh
@@ -578,14 +579,18 @@ test("private script writer is exclusive and owner-only") {
     expect((try? String(contentsOfFile: targetURL.path, encoding: .utf8)) == "keep", "symlink target untouched")
 }
 
-test("dialog parsing treats a timed-out dialog as no answer") {
-    expect(UpdateAgent.dialogAnswer("button returned:Later") == "Later", "plain button")
-    expect(UpdateAgent.dialogAnswer("button returned:Restart Now, gave up:false") == "Restart Now", "default button with comma")
-    expect(UpdateAgent.dialogAnswer("button returned:Restart Now, gave up:true") == nil, "timed-out dialog is no answer")
-    expect(UpdateAgent.dialogAnswer("gave up:true") == nil, "timeout only")
-    expect(UpdateAgent.dialogAnswer("button returned:") == nil, "empty button")
-    expect(UpdateAgent.dialogAnswer("") == nil, "empty output")
-    expect(UpdateAgent.dialogAnswer("button returned: OK ") == "OK", "button text is trimmed")
+test("update notification offers Restart Now and Do it later and only Restart Now restarts") {
+    expect(UpdateNotifier.categoryID == "HORIDRIVER_UPDATE_RESTART", "category id matches Rust")
+    expect(UpdateNotifier.restartActionID == "HORIDRIVER_RESTART_NOW", "restart action id")
+    expect(UpdateNotifier.doItLaterActionID == "HORIDRIVER_DO_IT_LATER", "later action id")
+    expect(UpdateNotifier.restartTitle == "Restart Now" && UpdateNotifier.doItLaterTitle == "Do it later", "action button titles")
+    expect(UpdateNotifier.restartChoice(for: UpdateNotifier.restartActionID) == .restartNow, "Restart Now action")
+    expect(UpdateNotifier.restartChoice(for: UpdateNotifier.doItLaterActionID) == .doItLater, "Do it later action")
+    expect(UpdateNotifier.restartChoice(for: UNNotificationDefaultActionIdentifier) == .opened, "opening the notification never restarts")
+    expect(UpdateNotifier.restartChoice(for: UNNotificationDismissActionIdentifier) == .dismissed, "closing the notification never restarts")
+    expect(UpdateNotifier.restartChoice(for: "something-else") == .unknown, "an unknown action never restarts")
+    expect(UpdateNotifier.title == "Update installed", "notification title")
+    expect(UpdateNotifier.body(version: "1.2.3") == "HORIDriver Tool 1.2.3 is installed. Restart your Mac to use it.", "notification body")
 }
 
 test("shell and AppleScript quoting round-trip") {

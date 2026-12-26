@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::driver::DriverClient;
+use crate::notify;
 use crate::store;
 use crate::update;
 
@@ -17,6 +18,7 @@ pub const AGENT_LABEL: &str = "com.local.horidrivertool.agent";
 pub fn run_background_agent() -> ! {
     store::setup_log();
     store::agent_log("Background agent started");
+    notify::setup();
 
     let mut client = DriverClient::new();
     let mut last_entry_id: u64 = 0;
@@ -67,9 +69,12 @@ pub fn run_background_agent() -> ! {
             client.close();
         }
         // Checks GitHub releases every 4 hours, downloads a newer app +
-        // kext in the background, installs it and asks for a restart.
+        // kext in the background, installs it and posts a restart notice.
         update::tick_if_due();
-        std::thread::sleep(Duration::from_secs(2));
+        // Run the main run loop instead of sleeping so macOS can deliver
+        // notification action clicks (Restart Now / Do it later) to the
+        // UNUserNotificationCenter delegate.
+        notify::pump_run_loop(2.0);
     }
 }
 
