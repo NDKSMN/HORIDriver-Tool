@@ -86,11 +86,13 @@ enum UpdateChecker {
     }
 
     static func normalize(_ version: String) -> String {
-        // Control characters are dropped so a feed tag can never forge log
-        // lines or terminal output.
-        var v = version.components(separatedBy: .controlCharacters).joined()
-            .replacingOccurrences(of: "\u{2028}", with: "")
-            .replacingOccurrences(of: "\u{2029}", with: "")
+        // Control characters (Unicode category Cc, like Rust's is_control)
+        // are dropped so a feed tag can never forge log lines or terminal
+        // output. Format characters such as U+FEFF are kept, matching Rust
+        // and the root update script.
+        var v = String(String.UnicodeScalarView(version.unicodeScalars.filter { scalar in
+            scalar.properties.generalCategory != .control && scalar != "\u{2028}" && scalar != "\u{2029}"
+        }))
             .trimmingCharacters(in: .whitespacesAndNewlines)
         if v.lowercased().hasPrefix("v") { v.removeFirst() }
         return v.trimmingCharacters(in: .whitespacesAndNewlines)

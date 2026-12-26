@@ -369,6 +369,7 @@ test("version normalize and numeric compare") {
     expect(UpdateChecker.normalize("1.2\n.3") == "1.2.3", "normalize drops control characters")
     expect(UpdateChecker.normalize("v1.2.3\r\n") == "1.2.3", "normalize drops trailing CR/LF")
     expect(UpdateChecker.normalize("1.2\u{2028}.3\u{2029}") == "1.2.3", "normalize drops Unicode line separators")
+    expect(UpdateChecker.normalize("\u{FEFF}1.2.3") == "\u{FEFF}1.2.3", "normalize keeps format characters like Rust and the root check")
     let ordered = ["0.9.9", "1.0.0", "1.0.1", "1.2", "1.9.0", "1.10.0", "2.0"]
     for i in 0..<(ordered.count - 1) {
         expect(UpdateChecker.compareVersions(ordered[i], ordered[i + 1]) < 0, "\(ordered[i]) < \(ordered[i + 1])")
