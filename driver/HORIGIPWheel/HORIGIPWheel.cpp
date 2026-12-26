@@ -426,7 +426,9 @@ bool HORIGIPWheel::handleStart(IOService *provider)
 
     if (!_interface->open(this, 0, NULL)) {
         LOG("could not open USB interface");
+        IOLockLock(_lock);
         _interface = NULL;
+        IOLockUnlock(_lock);
         return false;
     }
     IOLockLock(_lock);
@@ -444,10 +446,23 @@ bool HORIGIPWheel::handleStart(IOService *provider)
         if (!ps) ps = OSDynamicCast(OSString, usbDev->getProperty("USB Product Name"));
         if (ps && ps->getLength() > 0) {
             const char *s = ps->getCStringNoCopy();
-            if (strncmp(s, "HORI", 4) == 0) {
-                snprintf(_model, sizeof(_model), "%s", s);
-            } else {
-                snprintf(_model, sizeof(_model), "HORI %s", s);
+            uint32_t len = ps->getLength();
+            char clean[64];
+            size_t j = 0;
+            if (s) {
+                for (uint32_t i = 0; i < len && j + 1 < sizeof(clean); i++) {
+                    unsigned char ch = (unsigned char)s[i];
+                    if (ch == 0) break;
+                    clean[j++] = (ch >= 0x20 && ch < 0x7f) ? (char)ch : '?';
+                }
+            }
+            clean[j] = 0;
+            if (j > 0) {
+                if (strncmp(clean, "HORI", 4) == 0) {
+                    snprintf(_model, sizeof(_model), "%s", clean);
+                } else {
+                    snprintf(_model, sizeof(_model), "HORI %s", clean);
+                }
             }
         }
     }
@@ -459,7 +474,14 @@ bool HORIGIPWheel::handleStart(IOService *provider)
     _pipeOut = _interface->copyPipe(0x02);
     if (!_pipeOut) _pipeOut = _interface->copyPipe(0x01);
     if (!_pipeIn || !_pipeOut) {
-        LOG("missing interrupt pipes (in=%p out=%p)", _pipeIn, _pipeOut);
+        LOG("missing interrupt pipes (in=%s out=%s)",
+            _pipeIn ? "ok" : "missing", _pipeOut ? "ok" : "missing");
+        if (_pipeIn) { _pipeIn->release(); _pipeIn = NULL; }
+        if (_pipeOut) { _pipeOut->release(); _pipeOut = NULL; }
+        closeInterface();
+        IOLockLock(_lock);
+        _interface = NULL;
+        IOLockUnlock(_lock);
         return false;
     }
 
@@ -467,6 +489,14 @@ bool HORIGIPWheel::handleStart(IOService *provider)
     _reportBuf = IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task, kIODirectionIn, X360_REPORT_SIZE);
     if (!_inBuf || !_reportBuf) {
         LOG("could not allocate buffers");
+        if (_inBuf) { _inBuf->release(); _inBuf = NULL; }
+        if (_reportBuf) { _reportBuf->release(); _reportBuf = NULL; }
+        if (_pipeIn) { _pipeIn->release(); _pipeIn = NULL; }
+        if (_pipeOut) { _pipeOut->release(); _pipeOut = NULL; }
+        closeInterface();
+        IOLockLock(_lock);
+        _interface = NULL;
+        IOLockUnlock(_lock);
         return false;
     }
 
@@ -492,9 +522,9 @@ bool HORIGIPWheel::handleStart(IOService *provider)
 
     const StandardUSB::EndpointDescriptor *epIn = _pipeIn->getEndpointDescriptor();
     const StandardUSB::EndpointDescriptor *epOut = _pipeOut->getEndpointDescriptor();
-    LOG("interface opened, in=%lx(ep %02x) out=%lx(ep %02x) same=%d timer=%d",
-        (unsigned long)(uintptr_t)_pipeIn, epIn ? epIn->bEndpointAddress : 0,
-        (unsigned long)(uintptr_t)_pipeOut, epOut ? epOut->bEndpointAddress : 0,
+    LOG("interface opened, ep in=%02x out=%02x same=%d timer=%d",
+        epIn ? epIn->bEndpointAddress : 0,
+        epOut ? epOut->bEndpointAddress : 0,
         _pipeIn == _pipeOut ? 1 : 0, _txTimer ? 1 : 0);
     return true;
 }
@@ -580,8 +610,10 @@ void HORIGIPWheel::handleRead(IOReturn status, uint32_t bytesTransferred)
         _lastRxMs = continuousMs();
         IOLockUnlock(_lock);
         if (bytesTransferred >= 4 && _inBuf) {
+            // Never trust a completion length larger than the 64-byte buffer.
+            if (bytesTransferred > 64) bytesTransferred = 64;
             const uint8_t *p = (const uint8_t *)_inBuf->getBytesNoCopy();
-            processPacket(p, bytesTransferred);
+            if (p) processPacket(p, bytesTransferred);
         }
     } else if (status == kIOReturnOverrun || status == kIOUSBPipeStalled) {
         LOG("read status 0x%x, clearing stall", status);
@@ -949,7 +981,8 @@ void HORIGIPWheel::emitReport(void)
     void *dst = _reportBuf->getBytesNoCopy();
     if (dst) memcpy(dst, rpt, sizeof(rpt));
     IOReturn rc = super::handleReport(_reportBuf, kIOHIDReportTypeInput, 0);
-    if (!_emitLogged || rc != kIOReturnSuccess) {
+    // Log once: a persistent handleReport failure must not flood the log.
+    if (!_emitLogged) {
         _emitLogged = true;
         LOG("emit %u bytes -> rc=0x%x buf=%d", (unsigned)sizeof(rpt), rc, dst ? 1 : 0);
     }
@@ -1054,6 +1087,14 @@ IOReturn HORIGIPWheel::ucApplyConfig(const HORIConfigBlob *in, bool saved)
     gConfig = c;
     gConfigGeneration = c.generation;
     if (gConfigLock) IOLockUnlock(gConfigLock);
+
+    // Apply the new config to the cached output immediately.  Do not call
+    // emitReport here: this runs on a user-client thread, while emitReport
+    // and handleStop own the report buffer and log state on the workloop.
+    // The next input packet (or poll) sends the updated report.
+    IOLockLock(_lock);
+    recomputeOutputLocked();
+    IOLockUnlock(_lock);
 
     if (saved) {
         int remaps = 0;
@@ -1204,9 +1245,11 @@ void HORIGIPWheel::startRecovery(void)
     if (!IOCreateThread(&HORIGIPWheel::resetThread, job)) {
         LOG("recovery: could not start reset thread");
         dev->release();
-        release();
         IOFree(job, sizeof(HORIGIPResetJob));
+        // Clear _recovering while this instance is still retained, then drop
+        // the self-reference last (avoids a use-after-free).
         recoveryFinished(false);
+        release();
     }
 }
 

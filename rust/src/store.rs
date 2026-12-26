@@ -153,7 +153,12 @@ pub fn parse_iso8601(s: &str) -> Option<f64> {
 pub fn setup_log() {
     let _ = fs::create_dir_all(logs_dir());
     let file = log_file();
-    if let Ok(meta) = fs::metadata(&file) {
+    if let Ok(meta) = fs::symlink_metadata(&file) {
+        if !meta.file_type().is_file() {
+            // Never follow a symlink or FIFO placed at the log path.
+            let _ = fs::remove_file(&file);
+            return;
+        }
         if meta.len() > 1_500_000 {
             let tail = read_log_tail(400_000);
             // Replace the log atomically: a concurrent reader sees the old or
@@ -161,8 +166,17 @@ pub fn setup_log() {
             let _ = write_atomic(&file, tail.as_bytes());
         }
         // The log can sit in a shared folder such as ~/Library/Logs: keep it
-        // readable by the user only.
-        let _ = fs::set_permissions(&file, fs::Permissions::from_mode(0o600));
+        // readable by the user only.  Open the file and chmod the fd, never a
+        // path that could be swapped for a symlink after symlink_metadata.
+        if let Ok(f) = OpenOptions::new()
+            .write(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(&file)
+        {
+            if f.metadata().map(|m| m.file_type().is_file()).unwrap_or(false) {
+                let _ = f.set_permissions(fs::Permissions::from_mode(0o600));
+            }
+        }
     }
 }
 
@@ -202,10 +216,15 @@ pub fn log_message(message: &str, source: &str) {
         .create(true)
         .append(true)
         .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(log_file())
     {
         Ok(mut f) => {
-            let _ = f.write_all(line.as_bytes());
+            let is_regular = f.metadata().map(|m| m.file_type().is_file()).unwrap_or(false);
+            if is_regular {
+                let _ = f.set_permissions(fs::Permissions::from_mode(0o600));
+                let _ = f.write_all(line.as_bytes());
+            }
         }
         Err(_) => {}
     }
@@ -226,13 +245,19 @@ pub fn read_log_tail(max_bytes: usize) -> String {
 /// Read only the last `max_bytes` of a file (never loads the whole log).
 fn read_tail(path: &Path, max_bytes: usize) -> String {
     use std::io::{Read, Seek, SeekFrom};
-    let mut file = match fs::File::open(path) {
+    use std::os::unix::fs::OpenOptionsExt;
+    // O_NOFOLLOW: never block on a FIFO or read a symlink target as the log.
+    let mut file = match fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+    {
         Ok(f) => f,
         Err(_) => return String::new(),
     };
     let len = match file.metadata() {
-        Ok(m) => m.len(),
-        Err(_) => return String::new(),
+        Ok(m) if m.file_type().is_file() => m.len(),
+        _ => return String::new(),
     };
     let start = len.saturating_sub(max_bytes as u64);
     if start > 0 && file.seek(SeekFrom::Start(start)).is_err() {
@@ -421,33 +446,9 @@ pub fn write_private_script(script: &str, path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Run an AppleScript through osascript.  Returns (status, output); status -1
-/// means the process could not start.
-pub fn run_osascript(script: &str) -> (i32, String) {
-    match std::process::Command::new("/usr/bin/osascript")
-        .arg("-e")
-        .arg(script)
-        .output()
-    {
-        Ok(out) => {
-            let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
-            let err = String::from_utf8_lossy(&out.stderr).into_owned();
-            if !err.trim().is_empty() {
-                text.push_str(&err);
-            }
-            (out.status.code().unwrap_or(-1), text)
-        }
-        Err(e) => (-1, format!("could not run osascript: {}", e)),
-    }
-}
-
-pub fn temp_dir() -> PathBuf {
-    std::env::temp_dir()
-}
-
 /// Shell pipeline that prints a SHA-256 digest over every regular file in a
 /// directory tree: the relative paths in byte order, then each file's hash.
-pub(crate) const TREE_DIGEST_BODY: &str = r#"cd "$1" 2>/dev/null || exit 1; /usr/bin/find . -type f -print0 | LC_ALL=C /usr/bin/sort -z | /usr/bin/xargs -0 /usr/bin/shasum -a 256 | /usr/bin/shasum -a 256 | /usr/bin/awk '{print $1}'"#;
+pub(crate) const TREE_DIGEST_BODY: &str = r#"set -o pipefail; cd "$1" 2>/dev/null || exit 1; /usr/bin/find . -type f -print0 | LC_ALL=C /usr/bin/sort -z | /usr/bin/xargs -0 /usr/bin/shasum -a 256 | /usr/bin/shasum -a 256 | /usr/bin/awk '{print $1}'"#;
 
 /// Hash a directory tree as the user before the admin prompt.  The same
 /// pipeline runs again as root inside the install script; the install stops
@@ -476,7 +477,8 @@ pub fn tree_digest(dir: &Path) -> Option<String> {
 /// tree given as $1.  Must stay identical to TREE_DIGEST_BODY.
 pub fn tree_digest_function() -> &'static str {
     r#"digest_tree() {
-    ( cd "$1" 2>/dev/null || exit 1
+    ( set -o pipefail
+      cd "$1" 2>/dev/null || exit 1
       /usr/bin/find . -type f -print0 | LC_ALL=C /usr/bin/sort -z | /usr/bin/xargs -0 /usr/bin/shasum -a 256 | /usr/bin/shasum -a 256 | /usr/bin/awk '{print $1}' )
 }"#
 }

@@ -39,14 +39,20 @@ private struct TestSteeringCard: View {
         outputNorm * Double(model.config.rangeDeg) / 2.0
     }
 
-    private var span: Double {
-        let left = Double(model.config.steerCenter) - Double(model.config.steerLeft)
-        let right = Double(model.config.steerRight) - Double(model.config.steerCenter)
-        return max(left, right, 1)
+    private var leftSpan: Double {
+        max(Double(model.config.steerCenter) - Double(model.config.steerLeft), 1)
+    }
+
+    private var rightSpan: Double {
+        max(Double(model.config.steerRight) - Double(model.config.steerCenter), 1)
     }
 
     private var nearCenter: Bool {
-        abs(Double(liveStore.rawSteer) - Double(model.config.steerCenter)) < span * 0.05
+        let raw = Double(liveStore.rawSteer)
+        let center = Double(model.config.steerCenter)
+        // Use the span of the side the wheel is on, not the larger side.
+        let sideSpan = raw < center ? leftSpan : rightSpan
+        return abs(raw - center) < sideSpan * 0.05
     }
 
     var body: some View {
@@ -142,22 +148,26 @@ private struct TestCalibrationCard: View {
     @EnvironmentObject var model: AppModel
     @Environment(LiveStore.self) private var liveStore
 
-    private var span: Double {
-        let left = Double(model.config.steerCenter) - Double(model.config.steerLeft)
-        let right = Double(model.config.steerRight) - Double(model.config.steerCenter)
-        return max(left, right, 1)
+    private var leftSpan: Double {
+        max(Double(model.config.steerCenter) - Double(model.config.steerLeft), 1)
+    }
+
+    private var rightSpan: Double {
+        max(Double(model.config.steerRight) - Double(model.config.steerCenter), 1)
     }
 
     // Locks need real wheel input: with no data rawSteer is 0 and a saved
     // center far from zero would otherwise enable a lock with a bogus value.
+    // Each side uses its own span so a narrow side does not need to reach a
+    // threshold based on the wider side.
     private var canSetLeft: Bool {
         liveStore.hasEverHadInput &&
-        Double(liveStore.rawSteer) < Double(model.config.steerCenter) - span * 0.10
+        Double(liveStore.rawSteer) < Double(model.config.steerCenter) - leftSpan * 0.10
     }
 
     private var canSetRight: Bool {
         liveStore.hasEverHadInput &&
-        Double(liveStore.rawSteer) > Double(model.config.steerCenter) + span * 0.10
+        Double(liveStore.rawSteer) > Double(model.config.steerCenter) + rightSpan * 0.10
     }
 
     var body: some View {

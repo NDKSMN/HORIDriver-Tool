@@ -14,6 +14,7 @@ enum BackgroundAgent {
         var lastEntryID: UInt64 = 0
         var lastSignature = ""
         var badConfigStamp = ""
+        var lastApplyFailureKey = ""
 
         while true {
             if let info = client.openAndGetInfo() {
@@ -30,15 +31,22 @@ enum BackgroundAgent {
                             }
                             lastEntryID = entry
                             lastSignature = saved.signature
+                            lastApplyFailureKey = ""
                         } else if client.setConfig(saved.config) {
                             AppLog.log("Applied saved settings to driver (entry \(entry), \(saved.config.summary))", source: "agent")
                             lastEntryID = entry
                             lastSignature = saved.signature
+                            lastApplyFailureKey = ""
                         } else {
                             // Keep the old entry/signature so the settings are
                             // retried on the next loop.  Still run the update
-                            // check below.
-                            AppLog.log("Could not apply saved settings: \(client.lastError)", source: "agent")
+                            // check below.  Log the failure once per entry/file
+                            // so a persistent driver error does not spam.
+                            let key = "\(entry):\(saved.signature)"
+                            if key != lastApplyFailureKey {
+                                lastApplyFailureKey = key
+                                AppLog.log("Could not apply saved settings: \(client.lastError)", source: "agent")
+                            }
                             client.close()
                         }
                     }

@@ -270,8 +270,6 @@ enum DriverInstall {
         guard let digest = UpdateChecker.treeDigest(source) else {
             return "could not read the kext files"
         }
-        let scriptPath = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-            .appendingPathComponent("horidriver_install_\(getpid())_\(UUID().uuidString).sh").path
         let script = """
         #!/bin/bash
         set -u
@@ -294,6 +292,8 @@ enum DriverInstall {
             echo "The kext files contain links or special files. Nothing was installed." >&2
             exit 17
         fi
+        /bin/chmod -R -N "$SNAP" || exit 18
+        /usr/bin/xattr -cr "$SNAP" || exit 18
         GOT="$(digest_tree "$SNAP")"
         if [ -z "\(digest)" ] || [ "$GOT" != "\(digest)" ]; then
             echo "The kext files changed after they were checked. Nothing was installed." >&2
@@ -303,31 +303,28 @@ enum DriverInstall {
         /bin/cp -R "$SNAP" "$DST" || exit 11
         /usr/sbin/chown -R root:wheel "$DST" || exit 12
         /bin/chmod -R 755 "$DST" || exit 13
+        /bin/chmod -R -N "$DST" || exit 18
+        /usr/bin/xattr -cr "$DST" || exit 18
         OUT=$(/usr/bin/kmutil load -z -p "$DST" 2>&1)
         RC=$?
         if [ -n "$OUT" ]; then echo "$OUT"; fi
         if [ $RC -ne 0 ] && ! printf '%s' "$OUT" | /usr/bin/grep -q "requires a reboot"; then
             exit 14
         fi
+        echo "kext-ok"
         exit 0
         """
-        do {
-            try UpdateChecker.writePrivateScript(script, to: scriptPath)
-        } catch {
-            return "could not write installer script: \(error.localizedDescription)"
-        }
-        defer { try? FileManager.default.removeItem(atPath: scriptPath) }
-
-        let shellCommand = "/bin/bash " + shellQuote(scriptPath) + " 2>&1"
-        let appleScript = "do shell script \(UpdateChecker.appleScriptLiteral(shellCommand)) with administrator privileges"
         // Same 300 s timeout as the update installer: an ignored password
         // prompt must not leave the UI in "Installing the driver…" forever.
-        let result = UpdateChecker.runAppleScriptProcess(appleScript, timeout: 300)
+        // The script is piped to bash from the osascript command itself, so no
+        // user-writable temp file can be swapped while the prompt is open.
+        let result = UpdateChecker.runScriptAsAdmin(script, timeout: 300)
         let out = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
-        if result.status == 0 {
+        if result.status == 0 && out.contains("kext-ok") {
             AppLog.log("Installer output: \(out.isEmpty ? "(none)" : out.replacingOccurrences(of: "\n", with: " | "))")
             return nil
         }
+        if result.status == 0 { return "installer finished without a completion marker" }
         if out.isEmpty { return result.status == -1 ? "installer timed out after 300 seconds" : "installer exited with code \(result.status)" }
         return out
     }

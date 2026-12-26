@@ -4,9 +4,10 @@
 
 use serde::{Deserialize, Serialize};
 use std::fs;
+use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use crate::driver;
 use crate::models::{compare_versions, is_newer, normalize_version};
@@ -62,6 +63,14 @@ pub struct UpdateState {
     pub staged_version: Option<String>,
 }
 
+/// Digest and version validated in memory while staging.  The install script
+/// must use these values, never the user-writable staging files.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StagedUpdate {
+    pub version: String,
+    pub digest: String,
+}
+
 pub const APP_NAME: &str = "HORIDriver Tool.app";
 pub const INSTALLED_APP_PATH: &str = "/Applications/HORIDriver Tool.app";
 
@@ -91,15 +100,39 @@ pub fn load_state() -> UpdateState {
     }
 }
 
-pub fn save_state(state: &UpdateState) {
+/// Returns false when the state could not be saved.  The worker must then
+/// stop before network or install work, or it would repeat every 2 seconds.
+pub fn save_state(state: &UpdateState) -> bool {
+    static LAST_ERROR_LOG: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
     let result = (|| -> std::io::Result<()> {
         fs::create_dir_all(store::support_dir())?;
         let json = serde_json::to_string_pretty(state).unwrap_or_default();
         store::write_atomic(&store::update_state_file(), json.as_bytes())?;
         Ok(())
     })();
-    if let Err(e) = result {
-        store::agent_log(&format!("Could not save update state: {}", e));
+    match result {
+        Ok(()) => {
+            if let Ok(mut last) = LAST_ERROR_LOG.lock() {
+                *last = None;
+            }
+            true
+        }
+        Err(e) => {
+            let should_log = match LAST_ERROR_LOG.lock() {
+                Ok(mut last) => match *last {
+                    Some(at) if at.elapsed() < Duration::from_secs(60) => false,
+                    _ => {
+                        *last = Some(Instant::now());
+                        true
+                    }
+                },
+                Err(_) => true,
+            };
+            if should_log {
+                store::agent_log(&format!("Could not save update state: {}", e));
+            }
+            false
+        }
     }
 }
 
@@ -185,12 +218,16 @@ fn file_url_path(url: &str) -> Option<PathBuf> {
     if let Some(cut) = rest.find(|c| c == '?' || c == '#') {
         rest = &rest[..cut];
     }
-    // `file://localhost/tmp/x` means `/tmp/x`.
+    // `file://localhost/tmp/x` means `/tmp/x`.  Any other host (for example
+    // `file://evil/tmp/x`) is not a local file.
     {
         let rb = rest.as_bytes();
         if rb.len() > 9 && rb[..9].eq_ignore_ascii_case(b"localhost") && rb[9] == b'/' {
             rest = &rest[9..];
         }
+    }
+    if !rest.starts_with('/') {
+        return None;
     }
     let bytes = rest.as_bytes();
     let hex = |b: u8| -> Option<u8> {
@@ -219,8 +256,12 @@ fn file_url_path(url: &str) -> Option<PathBuf> {
 }
 
 /// Network URLs must be HTTPS; only the test feed override may use file://.
+/// Schemes are case-insensitive.
 fn network_url_ok(url: &str) -> bool {
-    url.starts_with("https://")
+    url.as_bytes()
+        .get(..8)
+        .map(|p| p.eq_ignore_ascii_case(b"https://"))
+        .unwrap_or(false)
 }
 
 pub fn fetch_latest_release() -> Option<ReleaseInfo> {
@@ -273,7 +314,7 @@ pub fn clear_staging() {
 
 /// Download the release zip and unpack the app into the staging folder.
 /// Returns Ok(()) on success, or an error text.
-pub fn download_and_stage(release: &ReleaseInfo, allow_same_as_current: bool) -> Result<(), String> {
+pub fn download_and_stage(release: &ReleaseInfo, allow_same_as_current: bool) -> Result<StagedUpdate, String> {
     // A release without a usable asset must not leave an older staged update behind.
     clear_staging();
     let asset_url = release.asset_url.clone().ok_or_else(|| "the release has no .zip asset".to_string())?;
@@ -316,7 +357,7 @@ fn version_allowed(staged: &str, current: &str, allow_same: bool) -> bool {
     is_newer(staged, current) || (allow_same && compare_versions(staged, current) == 0)
 }
 
-fn stage_inner(release: &ReleaseInfo, asset_url: &str, allow_same_as_current: bool) -> Result<(), String> {
+fn stage_inner(release: &ReleaseInfo, asset_url: &str, allow_same_as_current: bool) -> Result<StagedUpdate, String> {
     for name in [APP_NAME, "update.zip", "staged_version.txt", "staged_digest.txt"] {
         let _ = fs::remove_file(store::staging_dir().join(name));
     }
@@ -375,8 +416,14 @@ fn stage_inner(release: &ReleaseInfo, asset_url: &str, allow_same_as_current: bo
     }
 
     let plist_path = staged_app_url().join("Contents/Info.plist");
-    let staged_version = store::plist_string(&plist_path, "CFBundleShortVersionString")
+    let raw_version = store::plist_string(&plist_path, "CFBundleShortVersionString")
         .ok_or_else(|| format!("the downloaded update does not contain {} (expected HORIDriver Tool.app at the top of the zip)", APP_NAME))?;
+    // Normalize before comparing, saving and logging: control characters in a
+    // version string must never reach logs or notifications.
+    let staged_version = normalize_version(&raw_version);
+    if staged_version.is_empty() {
+        return Err("the downloaded update has an invalid version".to_string());
+    }
     if compare_versions(&staged_version, &release.version) != 0 {
         return Err(format!("the downloaded app version {} does not match release {}", staged_version, release.version));
     }
@@ -409,7 +456,7 @@ fn stage_inner(release: &ReleaseInfo, asset_url: &str, allow_same_as_current: bo
         staged_version,
         kext_version
     ));
-    Ok(())
+    Ok(StagedUpdate { version: staged_version, digest })
 }
 
 pub fn staged_version() -> Option<String> {
@@ -420,7 +467,7 @@ pub fn staged_version() -> Option<String> {
     // update: do not try to install it, download it again instead.
     staged_digest()?;
     let raw = fs::read_to_string(staged_version_url()).ok()?;
-    let version = raw.trim().to_string();
+    let version = normalize_version(&raw);
     if version.is_empty() {
         None
     } else {
@@ -447,21 +494,31 @@ pub fn staged_digest() -> Option<String> {
 /// It does NOT restart the Mac: the agent posts a notification after this
 /// succeeds and restarts only if the user clicks "Restart Now" in it.
 /// Run as root through osascript.
-pub fn make_install_script() -> String {
-    make_install_script_for(&staged_app_url(), staged_digest().as_deref().unwrap_or(""))
+/// Build the root install script with the digest validated in memory.  The
+/// user-writable staging digest file is never read for install authorization.
+fn make_install_script_with_digest(digest: &str, version: &str) -> String {
+    build_install_script(&staged_app_url(), digest, version)
+}
+
+/// Test helper: same script without the release-version checks.
+#[cfg(test)]
+fn make_install_script_for(staged_app: &std::path::Path, digest: &str) -> String {
+    build_install_script(staged_app, digest, "")
 }
 
 /// Same script for a given staged app path and recorded digest.  The digest
-/// saved at staging time is re-checked as root before anything is stopped or
-/// copied: the staging folder is user-writable and could be swapped while
+/// validated at staging time is re-checked as root before anything is stopped
+/// or copied: the staging folder is user-writable and could be swapped while
 /// the prompt is open or between staging and install.
-fn make_install_script_for(staged_app: &std::path::Path, digest: &str) -> String {
+fn build_install_script(staged_app: &std::path::Path, digest: &str, expected_version: &str) -> String {
     let new_app = staged_app.to_string_lossy().into_owned();
     format!(
         r#"#!/bin/bash
 set -u
 NEWAPP={new_app}
 APP={app}
+EXPECTED_VERSION={expected_version}
+EXPECTED_EDITION={expected_edition}
 {DIGEST_FN}
 if [ ! -d "$NEWAPP" ]; then echo "staged app missing"; exit 20; fi
 # Refuse links and special files (a FIFO would block the copy) before copying.
@@ -476,7 +533,7 @@ TMP="$(/usr/bin/mktemp -d /private/tmp/horidriver-update.XXXXXX)" || exit 19
 trap '/bin/rm -rf "$TMP"' EXIT
 SNAP="$TMP/app"
 KEXT="$SNAP/Contents/Resources/HORIGIPWheel.kext"
-/usr/bin/ditto "$NEWAPP" "$SNAP" || exit 19
+/bin/cp -R "$NEWAPP" "$SNAP" || exit 19
 if [ -n "$(/usr/bin/find "$SNAP" ! -type f ! -type d -print -quit 2>/dev/null)" ]; then
     echo "The staged update contains links or special files. Nothing was installed." >&2
     exit 30
@@ -486,6 +543,31 @@ if [ -z "{digest}" ] || [ "$GOT" != "{digest}" ]; then
     echo "The staged update changed after it was checked. Nothing was installed." >&2
     exit 29
 fi
+# Re-check the release identity in the root-owned snapshot as well.
+PB=/usr/libexec/PlistBuddy
+if [ -n "$EXPECTED_VERSION" ]; then
+    GOT_VER="$("$PB" -c "Print :CFBundleShortVersionString" "$SNAP/Contents/Info.plist" 2>/dev/null || true)"
+    GOT_VER="${{GOT_VER#v}}"; GOT_VER="${{GOT_VER#V}}"
+    if [ "$GOT_VER" != "$EXPECTED_VERSION" ]; then
+        echo "The staged update version does not match the release. Nothing was installed." >&2
+        exit 32
+    fi
+    GOT_EDITION="$("$PB" -c "Print :HORIEdition" "$SNAP/Contents/Info.plist" 2>/dev/null || true)"
+    if [ -n "$GOT_EDITION" ] && [ "$GOT_EDITION" != "$EXPECTED_EDITION" ]; then
+        echo "The staged update is not the Rust edition. Nothing was installed." >&2
+        exit 32
+    fi
+    KEXT_VERSION="$("$PB" -c "Print :CFBundleShortVersionString" "$SNAP/Contents/Resources/HORIGIPWheel.kext/Contents/Info.plist" 2>/dev/null || true)"
+    KEXT_VERSION="${{KEXT_VERSION#v}}"; KEXT_VERSION="${{KEXT_VERSION#V}}"
+    if [ "$KEXT_VERSION" != "$EXPECTED_VERSION" ]; then
+        echo "The staged update kext version does not match the release. Nothing was installed." >&2
+        exit 32
+    fi
+fi
+# Strip ACLs and extended attributes from downloaded files before they
+# reach /Applications or /Library/Extensions.
+/bin/chmod -R -N "$SNAP" || exit 31
+/usr/bin/xattr -cr "$SNAP" || exit 31
 # Stop the window app so the bundle can be replaced.  Keep the
 # background agent (--background-agent) alive: it shows the message.
 for pid in $(/usr/bin/pgrep -x HORIDriverTool 2>/dev/null); do
@@ -496,118 +578,184 @@ for pid in $(/usr/bin/pgrep -x HORIDriverTool 2>/dev/null); do
     esac
 done
 /bin/sleep 1
+# Prepare the new app in the root-only temp folder, then replace the
+# destination with rename(2), which replaces a symlink instead of following it.
+NEWAPP2="$TMP/newapp"
+/usr/bin/ditto "$SNAP" "$NEWAPP2" || exit 22
+/usr/sbin/chown -R root:wheel "$NEWAPP2" || exit 23
+/bin/chmod -R 755 "$NEWAPP2" || exit 24
+/bin/chmod -R -N "$NEWAPP2" || exit 31
+/usr/bin/xattr -cr "$NEWAPP2" || exit 31
 /bin/rm -rf "$APP" || exit 21
-/usr/bin/ditto "$SNAP" "$APP" || exit 22
-/usr/sbin/chown -R root:wheel "$APP" || exit 23
-/bin/chmod -R 755 "$APP" || exit 24
+/usr/bin/perl -e 'rename($ARGV[0], $ARGV[1]) or die "$!\n"' "$NEWAPP2" "$APP" || exit 22
 if [ -d "$KEXT" ]; then
     /bin/rm -rf /Library/Extensions/HORIGIPWheel.kext || exit 25
     /bin/cp -R "$KEXT" /Library/Extensions/HORIGIPWheel.kext || exit 26
     /usr/sbin/chown -R root:wheel /Library/Extensions/HORIGIPWheel.kext || exit 27
     /bin/chmod -R 755 /Library/Extensions/HORIGIPWheel.kext || exit 28
+    /bin/chmod -R -N /Library/Extensions/HORIGIPWheel.kext || exit 31
+    /usr/bin/xattr -cr /Library/Extensions/HORIGIPWheel.kext || exit 31
     /usr/bin/kmutil load -z -p /Library/Extensions/HORIGIPWheel.kext 2>&1 || true
 fi
-/bin/rm -rf {staging} 2>/dev/null || true
 echo "install-ok"
 exit 0
 "#,
         new_app = shell_quote(&new_app),
         app = shell_quote(INSTALLED_APP_PATH),
-        staging = shell_quote(&store::staging_dir().to_string_lossy()),
+        expected_version = shell_quote(expected_version),
+        expected_edition = shell_quote(EDITION),
         digest = digest,
         DIGEST_FN = store::tree_digest_function()
     )
 }
 
+fn base64_encode(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity((bytes.len() + 2) / 3 * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = *chunk.get(1).unwrap_or(&0) as u32;
+        let b2 = *chunk.get(2).unwrap_or(&0) as u32;
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 { TABLE[((n >> 6) & 63) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 2 { TABLE[(n & 63) as usize] as char } else { '=' });
+    }
+    out
+}
+
+/// Run a shell script as root through osascript.  The script is encoded in the
+/// command and piped to bash from stdin, so no script file sits in a
+/// user-writable temp folder that another process could swap while the prompt
+/// is open.
+pub(crate) fn run_script_as_admin(script: &str, timeout_secs: u64) -> (i32, String) {
+    let command = format!(
+        "set -o pipefail; printf %s {} | /usr/bin/base64 -D | /bin/bash 2>&1",
+        base64_encode(script.as_bytes())
+    );
+    let apple_script = format!(
+        "do shell script {} with administrator privileges",
+        apple_script_literal(&command)
+    );
+    run_osascript_timeout(&apple_script, timeout_secs)
+}
+
 /// Run osascript with a timeout so an ignored password prompt can never
 /// block the worker forever.  Returns (status, output); status -1 means
-/// launch failure or timeout.
+/// launch failure or timeout.  Pipes are drained on reader threads while the
+/// child runs, so more than 64 KB of output cannot deadlock it.
 pub(crate) fn run_osascript_timeout(script: &str, timeout_secs: u64) -> (i32, String) {
-    let mut child = match std::process::Command::new("/usr/bin/osascript")
+    use std::io::Read;
+    let mut command = std::process::Command::new("/usr/bin/osascript");
+    command
         .arg("-e")
         .arg(script)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()
-    {
+        // Own process group so a timeout can stop osascript and its children.
+        .process_group(0);
+    let mut child = match command.spawn() {
         Ok(c) => c,
         Err(e) => return (-1, format!("could not run osascript: {}", e)),
     };
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let (tx, rx) = std::sync::mpsc::channel::<(bool, Vec<u8>)>();
+    let tx_out = tx.clone();
+    // Keep the handles detached: a descendant can hold a pipe open after
+    // osascript exits, so normal exit uses a bounded receive, not join().
+    let _out_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut pipe) = stdout {
+            let _ = pipe.read_to_end(&mut buf);
+        }
+        let _ = tx_out.send((true, buf));
+    });
+    let tx_err = tx.clone();
+    let _err_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut pipe) = stderr {
+            let _ = pipe.read_to_end(&mut buf);
+        }
+        let _ = tx_err.send((false, buf));
+    });
+    drop(tx);
     let start = Instant::now();
     loop {
         match child.try_wait() {
-            Ok(Some(_)) => break,
+            Ok(Some(status)) => {
+                // Normal exit: collect both streams, but never wait forever
+                // if a descendant keeps a pipe open.
+                let deadline = Instant::now() + Duration::from_secs(2);
+                let mut out = Vec::new();
+                let mut err = Vec::new();
+                let mut got = 0;
+                while got < 2 {
+                    let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+                        break;
+                    };
+                    match rx.recv_timeout(left) {
+                        Ok((true, buf)) => {
+                            out = buf;
+                            got += 1;
+                        }
+                        Ok((false, buf)) => {
+                            err = buf;
+                            got += 1;
+                        }
+                        Err(_) => break,
+                    }
+                }
+                let mut text = String::from_utf8_lossy(&out).into_owned();
+                text.push_str(&String::from_utf8_lossy(&err));
+                return (status.code().unwrap_or(-1), text);
+            }
             Ok(None) => {
                 if start.elapsed() >= Duration::from_secs(timeout_secs) {
+                    let pid = child.id() as i32;
+                    // Stop the whole group.  A descendant that survives must
+                    // not block this timeout on a pipe read: do not join the
+                    // reader threads on this path.
+                    unsafe {
+                        libc::kill(-pid, libc::SIGKILL);
+                    }
                     let _ = child.kill();
                     let _ = child.wait();
                     return (-1, format!("timed out after {} seconds", timeout_secs));
                 }
                 std::thread::sleep(Duration::from_millis(50));
             }
-            Err(e) => return (-1, e.to_string()),
+            Err(e) => {
+                let pid = child.id() as i32;
+                unsafe {
+                    libc::kill(-pid, libc::SIGKILL);
+                }
+                let _ = child.kill();
+                let _ = child.wait();
+                return (-1, e.to_string());
+            }
         }
-    }
-    match child.wait_with_output() {
-        Ok(out) => {
-            let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
-            text.push_str(&String::from_utf8_lossy(&out.stderr));
-            (out.status.code().unwrap_or(-1), text)
-        }
-        Err(e) => (-1, e.to_string()),
     }
 }
 
 /// Install the staged app + kext through one admin prompt.  Returns true
-/// only when the script finished and printed "install-ok".
-pub fn install_staged() -> bool {
-    // The digest recorded when the update was staged is required; without it
-    // the root script would abort, so fail before any prompt.
-    if staged_digest().is_none() {
+/// only when the script finished and printed "install-ok".  `digest` must come
+/// from the validated download, not from the staging folder.
+pub fn install_staged_with_digest(digest: &str, version: &str) -> bool {
+    if !(digest.len() == 64 && digest.chars().all(|c| c.is_ascii_hexdigit())) {
         store::agent_log("Staged update digest is missing; download the update again");
         return false;
     }
-    // Unpredictable name and O_EXCL creation: never follow a pre-made link.
-    let script = make_install_script();
-    let mut chosen: Option<PathBuf> = None;
-    for attempt in 0..3u32 {
-        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-        let candidate = store::temp_dir().join(format!(
-            "horidriver_update_{}_{}_{}.sh",
-            std::process::id(),
-            nanos,
-            attempt
-        ));
-        match store::write_private_script(&script, &candidate) {
-            Ok(()) => {
-                chosen = Some(candidate);
-                break;
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => {
-                store::agent_log(&format!("Could not write update script: {}", e));
-                return false;
-            }
-        }
-    }
-    let script_path = match chosen {
-        Some(p) => p,
-        None => {
-            store::agent_log("Could not write update script: temporary file name collision");
-            return false;
-        }
-    };
-    let shell_command = format!("/bin/bash {} 2>&1", shell_quote(&script_path.to_string_lossy()));
-    let apple_script = format!("do shell script {} with administrator privileges", apple_script_literal(&shell_command));
-    let result = run_osascript_timeout(&apple_script, 300);
-    let _ = fs::remove_file(&script_path);
-    let out = result.1.trim().to_string();
+    let script = make_install_script_with_digest(digest, version);
+    let (status, output) = run_script_as_admin(&script, 300);
+    let out = output.trim().to_string();
     store::agent_log(&format!(
         "Update install output (status {}): {}",
-        result.0,
+        status,
         if out.is_empty() { "(none)".to_string() } else { out.clone() }
     ));
-    result.0 == 0 && out.contains("install-ok")
+    status == 0 && out.contains("install-ok")
 }
 
 /// Restart the Mac after an update (asks for the admin password once more).
@@ -633,9 +781,10 @@ pub fn tick_if_due() {
     let mut state = load_state();
     let now = store::now_unix();
 
+    let staging_exists = fs::symlink_metadata(store::staging_dir()).is_ok();
     // Drop a staged update only when it is obsolete: older than the running
     // app, already installed (pending restart), or already active for both
-    // app and kext.  A staged kext-only update (same app version) is kept.
+    // app and kext.  Incomplete staging is cleared too.
     if let Some(staged) = staged_version() {
         let installed_kext = driver::installed_kext_version();
         let app_at_or_above = compare_versions(&current_version(), &staged) >= 0;
@@ -648,39 +797,34 @@ pub fn tick_if_due() {
             state.staged_version = None;
             save_state(&state);
         }
+    } else if staging_exists {
+        clear_staging();
+        state.staged_version = None;
+        save_state(&state);
     }
 
-    // An update that is already downloaded (for example the agent quit
-    // before the admin prompt finished): install it without downloading again.
-    if let Some(staged) = staged_version() {
-        if state.installed_version.as_deref() != Some(staged.as_str()) {
-            let wait_over = state.last_attempt_version.as_deref() != Some(staged.as_str())
-                || state
-                    .last_attempt_at
-                    .as_deref()
-                    .and_then(store::parse_iso8601)
-                    .map(|t| now - t > 30.0 * 60.0)
-                    .unwrap_or(true);
-            if wait_over && install(&staged, &mut state) {
-                return;
-            }
-        }
-    }
-
-    // 4-hour release check.
+    // 4-hour release check.  A staged copy is never trusted on its own: if one
+    // exists, check the release feed now and download it again so it is
+    // validated fresh before any admin prompt.  A lastCheck in the future
+    // (clock change) must not pause checks.
+    let had_staged = staged_version().is_some();
     if let Some(last) = last_check_time(&state) {
-        if now - last < UpdateConfig::CHECK_INTERVAL {
+        if last <= now && now - last < UpdateConfig::CHECK_INTERVAL && !had_staged {
             return;
         }
     }
     state.last_check = Some(store::iso8601_utc(now));
-    save_state(&state);
+    if !save_state(&state) {
+        return;
+    }
 
     let release = match fetch_latest_release() {
         Some(r) => r,
         None => {
             store::agent_log("Update check: could not read the release feed; retrying in 15 minutes");
             // Try again sooner than 4 hours when the network or GitHub is down.
+            clear_staging();
+            state.staged_version = None;
             state.last_check = Some(store::iso8601_utc(now + 15.0 * 60.0 - UpdateConfig::CHECK_INTERVAL));
             save_state(&state);
             return;
@@ -698,10 +842,18 @@ pub fn tick_if_due() {
     ));
 
     if !(app_needs || kext_needs) {
+        if fs::symlink_metadata(store::staging_dir()).is_ok() {
+            clear_staging();
+            state.staged_version = None;
+            save_state(&state);
+        }
         return;
     }
     if state.installed_version.as_deref() == Some(release.version.as_str()) && !kext_needs {
         store::agent_log(&format!("Update {} is installed and waits for a restart", release.version));
+        clear_staging();
+        state.staged_version = None;
+        save_state(&state);
         return;
     }
 
@@ -709,46 +861,45 @@ pub fn tick_if_due() {
         "Update {} found (app: {}, kext: {}); downloading",
         release.version, app_needs, kext_needs
     ));
-    let mut staged = staged_version();
-    if staged.as_deref().map(|s| compare_versions(s, &release.version) != 0).unwrap_or(true) {
-        clear_staging();
-        state.staged_version = None;
-        save_state(&state);
-        if let Err(error) = download_and_stage(&release, compare_versions(&release.version, &current_version()) == 0) {
+    clear_staging();
+    state.staged_version = None;
+    save_state(&state);
+    let staged = match download_and_stage(&release, compare_versions(&release.version, &current_version()) == 0) {
+        Ok(staged) => staged,
+        Err(error) => {
             store::agent_log(&format!("Update {} download failed: {}", release.version, error));
+            state.last_check = Some(store::iso8601_utc(now + 15.0 * 60.0 - UpdateConfig::CHECK_INTERVAL));
+            save_state(&state);
             return;
         }
-        staged = staged_version();
-        state.staged_version = staged.clone();
-        save_state(&state);
-    }
-    if let Some(ready) = staged {
-        install(&ready, &mut state);
-    }
+    };
+    state.staged_version = Some(staged.version.clone());
+    save_state(&state);
+    install(&staged.version, &staged.digest, &mut state);
 }
 
 /// Install the staged update, save the pending-restart state and post the
 /// restart notification.  Returns true when the install succeeded.
-fn install(staged: &str, state: &mut UpdateState) -> bool {
-    if install_staged() {
+fn install(version: &str, digest: &str, state: &mut UpdateState) -> bool {
+    if install_staged_with_digest(digest, version) {
         // The install script also removes staging; do it here too so a
         // failed cleanup can never leave a staged copy behind.
         clear_staging();
-        state.installed_version = Some(staged.to_string());
+        state.installed_version = Some(version.to_string());
         state.staged_version = None;
         state.last_attempt_version = None;
         state.last_attempt_at = None;
         save_state(state);
-        store::agent_log(&format!("Update {} installed; restart pending", staged));
-        crate::notify::notify_update_installed(staged);
+        store::agent_log(&format!("Update {} installed; restart pending", version));
+        crate::notify::notify_update_installed(version);
         return true;
     }
     clear_staging();
     state.staged_version = None;
-    state.last_attempt_version = Some(staged.to_string());
+    state.last_attempt_version = Some(version.to_string());
     state.last_attempt_at = Some(store::iso8601_utc(store::now_unix()));
     save_state(state);
-    store::agent_log(&format!("Update {} was not installed (cancelled or failed); retrying on the next check", staged));
+    store::agent_log(&format!("Update {} was not installed (cancelled or failed); retrying on the next check", version));
     false
 }
 
@@ -831,12 +982,14 @@ mod tests {
         assert!(script.contains("GOT=\"$(digest_tree \"$SNAP\")\""));
         assert!(script.contains("exit 29") && script.contains("exit 30"));
         assert!(script.contains("mktemp -d") && script.contains("! -type f ! -type d"));
-        let snapshot = script.find("ditto \"$NEWAPP\" \"$SNAP\"").unwrap();
+        let snapshot = script.find("cp -R \"$NEWAPP\" \"$SNAP\"").unwrap();
         let check = script.find("digest_tree \"$SNAP\"").unwrap();
         let stop = script.find("pgrep -x HORIDriverTool").unwrap();
-        let copy = script.find("ditto \"$SNAP\" \"$APP\"").unwrap();
-        assert!(snapshot < check && check < stop && check < copy, "snapshot, digest check on the snapshot, then stop and copy");
+        let copy = script.find("ditto \"$SNAP\" \"$NEWAPP2\"").unwrap();
+        let rename = script.find("rename($ARGV[0], $ARGV[1])").unwrap();
+        assert!(snapshot < check && check < stop && check < copy && copy < rename, "snapshot, digest check on the snapshot, then stop, prepare and rename");
         assert!(!script.contains("ditto \"$NEWAPP\" \"$APP\""), "the user-writable folder is never copied to the app");
+        assert!(!script.contains("ditto \"$SNAP\" \"$APP\""), "the snapshot is not copied over a possibly raced destination");
         let script_path = base.join("install.sh");
         fs::write(&script_path, &script).unwrap();
         let syntax = std::process::Command::new("/bin/bash").arg("-n").arg(&script_path).output().unwrap();
@@ -907,10 +1060,49 @@ mod tests {
     #[test]
     fn network_urls_must_be_https() {
         assert!(network_url_ok("https://github.com/a/b.zip"));
+        assert!(network_url_ok("HTTPS://github.com/a/b.zip"));
         assert!(!network_url_ok("http://github.com/a/b.zip"));
         assert!(!network_url_ok("ftp://example.com/a.zip"));
         assert!(!network_url_ok("file:///tmp/a.zip"));
         assert!(!network_url_ok(""));
+    }
+
+    #[test]
+    fn install_script_uses_explicit_digest_not_staged_file() {
+        let base = std::env::temp_dir().join(format!("hori-explicit-digest-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(base.join("Contents/MacOS")).unwrap();
+        fs::write(base.join("Contents/MacOS/Tool"), b"validated").unwrap();
+        let good = store::tree_digest(&base).unwrap();
+        let script = make_install_script_for(&base, &good);
+        assert!(script.contains(&good));
+        // Overwriting the staged tree and the on-disk digest marker must not
+        // change the script built from the in-memory validated digest.
+        fs::write(base.join("Contents/MacOS/Tool"), b"swapped").unwrap();
+        let script2 = make_install_script_with_digest(&good, "1.0.2");
+        let bad = store::tree_digest(&base).unwrap();
+        assert_ne!(bad, good);
+        assert!(script2.contains(&good) && !script2.contains(&bad));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn admin_scripts_are_base64_encoded_in_the_command() {
+        assert_eq!(base64_encode(b""), "");
+        assert_eq!(base64_encode(b"f"), "Zg==");
+        assert_eq!(base64_encode(b"fo"), "Zm8=");
+        assert_eq!(base64_encode(b"foo"), "Zm9v");
+        assert_eq!(base64_encode(b"hello"), "aGVsbG8=");
+        let script = base64_encode(b"#! /bin/bash\necho 'ok'\n");
+        assert!(script.chars().all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '/' || c == '='));
+    }
+
+    #[test]
+    fn file_urls_reject_remote_hosts() {
+        assert_eq!(file_url_path("file://evil/tmp/a.zip"), None);
+        assert_eq!(file_url_path("file://example.com/tmp/a.zip"), None);
+        assert_eq!(file_url_path("file://localhost.evil/tmp/a.zip"), None);
+        assert_eq!(file_url_path("file:///tmp/a.zip"), Some(PathBuf::from("/tmp/a.zip")));
     }
 
     #[test]

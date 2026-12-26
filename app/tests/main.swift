@@ -529,14 +529,16 @@ test("install script embeds the stored digest, checks it first and is valid shel
     expect(script.contains(digest), "script embeds the recorded digest")
     expect(script.contains("exit 29"), "script aborts with 29 on mismatch")
     expect(script.contains(UpdateChecker.treeDigestFunction), "digest function embedded")
-    let snapshotRange = script.range(of: "/usr/bin/ditto \"$NEWAPP\" \"$SNAP\"")
+    let snapshotRange = script.range(of: "/bin/cp -R \"$NEWAPP\" \"$SNAP\"")
     let checkRange = script.range(of: "digest_tree \"$SNAP\"")
     let stopRange = script.range(of: "pgrep -x HORIDriverTool")
-    let copyRange = script.range(of: "/usr/bin/ditto \"$SNAP\" \"$APP\"")
-    expect(snapshotRange != nil && checkRange != nil && stopRange != nil && copyRange != nil, "script has snapshot, check, stop and copy steps")
-    if let n = snapshotRange, let c = checkRange, let s = stopRange, let d = copyRange {
-        expect(n.lowerBound < c.lowerBound && c.lowerBound < s.lowerBound && c.lowerBound < d.lowerBound, "digest check runs on the root snapshot before stop and copy")
+    let copyRange = script.range(of: "/usr/bin/ditto \"$SNAP\" \"$NEWAPP2\"")
+    let renameRange = script.range(of: "rename($ARGV[0], $ARGV[1])")
+    expect(snapshotRange != nil && checkRange != nil && stopRange != nil && copyRange != nil && renameRange != nil, "script has snapshot, check, stop, prepare and rename steps")
+    if let n = snapshotRange, let c = checkRange, let s = stopRange, let d = copyRange, let r = renameRange {
+        expect(n.lowerBound < c.lowerBound && c.lowerBound < s.lowerBound && c.lowerBound < d.lowerBound && d.lowerBound < r.lowerBound, "digest check runs on the root snapshot before stop and rename")
     }
+    expect(!script.contains("/usr/bin/ditto \"$SNAP\" \"$APP\""), "the snapshot is not copied over a possibly raced destination")
     expect(script.contains("exit 30") && script.contains("mktemp -d") && script.contains("! -type f ! -type d"), "script snapshots the bundle and rejects links")
     expect(script.contains("install-ok") && script.contains("KEXT=\"$SNAP/Contents/Resources/HORIGIPWheel.kext\""), "script installs app + kext from the snapshot and reports install-ok")
     expect(script.contains("NEWAPP='" + UpdateChecker.stagedAppURL.path + "'"), "staged path is shell-quoted")

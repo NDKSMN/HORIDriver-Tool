@@ -57,6 +57,11 @@ enum UpdateNotifier {
     /// Prepare the background worker to post update notifications and receive
     /// the chosen action from the notification.
     static func setUp() {
+        // UNUserNotificationCenter.current() crashes in an unbundled binary.
+        guard Bundle.main.bundleIdentifier != nil else {
+            AppLog.log("Update notification setup skipped: no app bundle identifier", source: "agent")
+            return
+        }
         let center = UNUserNotificationCenter.current()
         configureCategories(center)
         center.delegate = sharedDelegate
@@ -66,6 +71,10 @@ enum UpdateNotifier {
     /// notification, or ignores it and restarts later.  The first call asks
     /// macOS for notification permission; later calls use the saved answer.
     static func notifyUpdateInstalled(version: String) {
+        guard Bundle.main.bundleIdentifier != nil else {
+            AppLog.log("Update notification skipped: no app bundle identifier", source: "agent")
+            return
+        }
         let center = UNUserNotificationCenter.current()
         configureCategories(center)
         center.requestAuthorization(options: [.alert, .sound]) { granted, error in

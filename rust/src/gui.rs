@@ -370,16 +370,23 @@ impl Model {
         }
         let current = self.client.get_config().unwrap_or_default();
         if let Some(saved) = store::load_config() {
-            if !current.same_settings(&saved) {
-                let _ = self.client.apply_config(&saved);
+            let applied = current.same_settings(&saved) || self.client.apply_config(&saved);
+            if applied {
+                let mut c = saved.clone();
+                if let Some(fresh) = self.client.get_config() {
+                    c.generation = fresh.generation;
+                }
+                self.config = c;
+                self.saved_config = saved.clone();
+                store::app_log(&format!("Loaded saved settings: {}", saved.summary()));
+            } else {
+                // Do not claim the saved settings are active when the driver
+                // rejected them: show and log the real driver state.
+                let err = self.client.last_error.clone();
+                store::app_log(&format!("Could not apply saved settings: {}; using driver settings", err));
+                self.config = current.clone();
+                self.saved_config = current;
             }
-            let mut c = saved.clone();
-            if let Some(fresh) = self.client.get_config() {
-                c.generation = fresh.generation;
-            }
-            self.config = c;
-            self.saved_config = saved.clone();
-            store::app_log(&format!("Loaded saved settings: {}", saved.summary()));
         } else {
             if store::config_file_stamp().is_some() {
                 store::app_log("Saved config file exists but could not be read; using driver settings");
@@ -421,10 +428,10 @@ impl Model {
     fn update_config(&mut self, mutate: impl FnOnce(&mut HoriConfig), bump_epoch: bool) {
         let mut c = self.config.clone();
         mutate(&mut c);
-        if c == self.config {
-            return;
-        }
         c.generation = self.config.generation;
+        // Every edit (including raw IPC patches) must stay inside the ranges
+        // the driver accepts, with only valid remap destinations.
+        c = c.sanitized();
         if c == self.config {
             return;
         }
@@ -599,15 +606,36 @@ impl Model {
 
     fn copy_logs(&mut self) {
         self.refresh_logs();
-        use std::io::Write;
-        if let Ok(mut child) = std::process::Command::new("/usr/bin/pbcopy").stdin(std::process::Stdio::piped()).spawn() {
-            if let Some(mut stdin) = child.stdin.take() {
-                let _ = stdin.write_all(self.log_text.as_bytes());
-            }
-            let _ = child.wait();
+        // Demo mode is a preview only: it must not change the real clipboard.
+        if self.demo {
+            return;
         }
-        store::app_log(&format!("Logs copied to clipboard ({} characters)", self.log_text.chars().count()));
-        self.copy_flash_until = Some(Instant::now() + Duration::from_millis(1500));
+        use std::io::Write;
+        let copied = (|| -> bool {
+            let mut child = match std::process::Command::new("/usr/bin/pbcopy")
+                .stdin(std::process::Stdio::piped())
+                .spawn()
+            {
+                Ok(c) => c,
+                Err(_) => return false,
+            };
+            let wrote = match child.stdin.take() {
+                Some(mut stdin) => stdin.write_all(self.log_text.as_bytes()).is_ok(),
+                None => true,
+            };
+            if !wrote {
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+            child.wait().map(|s| s.success()).unwrap_or(false)
+        })();
+        if copied {
+            store::app_log(&format!("Logs copied to clipboard ({} characters)", self.log_text.chars().count()));
+            self.copy_flash_until = Some(Instant::now() + Duration::from_millis(1500));
+        } else {
+            store::app_log("Could not copy logs to the clipboard");
+        }
     }
 
     fn clear_driver_log(&mut self) {
@@ -669,7 +697,13 @@ impl Model {
         store::app_log("Restart requested from app");
         std::thread::spawn(|| {
             let script = "do shell script \"(sleep 1; /sbin/shutdown -r now) >/dev/null 2>&1 &\" with administrator privileges";
-            let _ = store::run_osascript(script);
+            let (status, output) = crate::update::run_osascript_timeout(script, 120);
+            let out = output.trim().to_string();
+            store::app_log(&format!(
+                "Restart request finished (status {}{})",
+                status,
+                if out.is_empty() { String::new() } else { format!(": {}", out) }
+            ));
         });
     }
 
@@ -746,6 +780,13 @@ fn handle_ipc(body: &str, model: &Arc<Mutex<Model>>, proxy: &tao::event_loop::Ev
         Err(_) => return,
     };
     let cmd = v.get("cmd").and_then(|c| c.as_str()).unwrap_or("");
+    if cmd == "uiReady" {
+        // The page is loaded now: force the next push to send the full log
+        // snapshot, because an earlier push may have run before the script.
+        let mut m = model.lock().unwrap_or_else(|e| e.into_inner());
+        m.sent_log_epoch = u64::MAX;
+        return;
+    }
     if cmd == "drag" {
         let _ = proxy.send_event(UserEvent::Drag);
         return;
@@ -798,7 +839,11 @@ fn handle_ipc(body: &str, model: &Arc<Mutex<Model>>, proxy: &tao::event_loop::Ev
         "setRightLock" => m.set_right_lock(),
         "save" => m.save(),
         "copyLogs" => m.copy_logs(),
-        "refreshLogs" => m.refresh_logs(),
+        "refreshLogs" => {
+            m.refresh_logs();
+            // Explicit refresh must resend the logs even when the text is unchanged.
+            m.sent_log_epoch = u64::MAX;
+        }
         "clearDriverLog" => m.clear_driver_log(),
         "continue" => m.continue_to_app(model),
         "checkAgain" => m.check_again(model),
@@ -895,13 +940,15 @@ fn install_menu_bar() {
 }
 
 pub fn run_gui() -> wry::Result<()> {
-    // Register the notification delegate and actions at launch so a click
-    // that macOS delivers to the open app window still reaches the handler.
-    if objc2_foundation::NSBundle::mainBundle().bundleIdentifier().is_some() {
-        crate::notify::setup();
-    }
     let args: Vec<String> = std::env::args_os().map(|a| a.to_string_lossy().into_owned()).collect();
     let demo = args.iter().any(|a| a == "--demo");
+    // Register the notification delegate and actions at launch so a click
+    // that macOS delivers to the open app window still reaches the handler.
+    // Demo mode is a preview only: it must not register for notifications or
+    // handle a Restart Now action.
+    if !demo && objc2_foundation::NSBundle::mainBundle().bundleIdentifier().is_some() {
+        crate::notify::setup();
+    }
     let skip_setup = args.iter().any(|a| a == "--skip-setup");
     let start_tab: &'static str = args
         .iter()

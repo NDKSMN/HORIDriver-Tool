@@ -24,6 +24,7 @@ pub fn run_background_agent() -> ! {
     let mut last_entry_id: u64 = 0;
     let mut last_signature = String::new();
     let mut bad_config_stamp = String::new();
+    let mut last_apply_failure_key = String::new();
 
     loop {
         if let Some(_info) = client.open_and_get_info() {
@@ -40,15 +41,22 @@ pub fn run_background_agent() -> ! {
                         }
                         last_entry_id = entry;
                         last_signature = signature;
+                        last_apply_failure_key.clear();
                     } else if client.set_config(&saved) {
                         store::agent_log(&format!("Applied saved settings to driver (entry {}, {})", entry, saved.summary()));
                         last_entry_id = entry;
                         last_signature = signature;
+                        last_apply_failure_key.clear();
                     } else {
                         // Keep the old entry/signature so the settings are
                         // retried on the next loop.  Still run the update
-                        // check below.
-                        store::agent_log(&format!("Could not apply saved settings: {}", client.last_error));
+                        // check below.  Log the failure once per entry/file so
+                        // a persistent driver error does not spam.
+                        let key = format!("{}:{}", entry, signature);
+                        if key != last_apply_failure_key {
+                            last_apply_failure_key = key;
+                            store::agent_log(&format!("Could not apply saved settings: {}", client.last_error));
+                        }
                         client.close();
                     }
                 }

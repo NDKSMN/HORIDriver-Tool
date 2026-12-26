@@ -4,6 +4,7 @@
 #  - sets USB configuration 1 on the wheel so macOS publishes its interface
 # Build driver/helper/wheel_config first (see driver/helper/README.md).
 set -u
+set -o pipefail
 # Never take commands from user-writable /usr/local/bin as root.
 PATH=/usr/bin:/bin:/usr/sbin:/sbin
 export PATH
@@ -12,8 +13,16 @@ if [ "$(/usr/bin/id -u)" -ne 0 ]; then
     exit 1
 fi
 HERE="$(cd "$(/usr/bin/dirname "$0")" && pwd)"
-if [ ! -x "$HERE/helper/wheel_config" ]; then
+if [ -L "$HERE/helper/wheel_config" ] || [ ! -f "$HERE/helper/wheel_config" ] || [ ! -x "$HERE/helper/wheel_config" ]; then
     echo "missing $HERE/helper/wheel_config - build it first (see driver/helper/README.md)" >&2
+    exit 1
+fi
+if [ -L "$HERE/daemon/horigipwheel-helper.sh" ] || [ ! -f "$HERE/daemon/horigipwheel-helper.sh" ]; then
+    echo "missing $HERE/daemon/horigipwheel-helper.sh" >&2
+    exit 1
+fi
+if [ -L "$HERE/daemon/com.local.horigipwheel.plist" ] || [ ! -f "$HERE/daemon/com.local.horigipwheel.plist" ]; then
+    echo "missing $HERE/daemon/com.local.horigipwheel.plist" >&2
     exit 1
 fi
 PLIST=/Library/LaunchDaemons/com.local.horigipwheel.plist
@@ -25,7 +34,24 @@ CONFIG="$DIR/wheel_config"
 
 # Print the non-header dependency paths of a Mach-O file (spaces allowed).
 otool_deps() {
-    /usr/bin/otool -L "$1" | /usr/bin/awk 'NR > 1 { sub(/^[ \t]+/, ""); sub(/ \(compatibility version .*$/, ""); print }'
+    local out
+    if ! /usr/bin/file -b "$1" 2>/dev/null | /usr/bin/grep -q 'Mach-O'; then
+        return 1
+    fi
+    out="$(/usr/bin/otool -L "$1" 2>/dev/null)" || return 1
+    printf '%s\n' "$out" | /usr/bin/awk 'NR > 1 { sub(/^[ \t]+/, ""); sub(/ \(compatibility version .*$/, ""); print }'
+}
+
+file_digest() {
+    local d
+    d="$(/usr/bin/shasum -a 256 "$1" 2>/dev/null | /usr/bin/awk '{ print $1 }')" || return 1
+    if [ "${#d}" -ne 64 ]; then
+        return 1
+    fi
+    case "$d" in
+        *[!0-9a-f]*) return 1 ;;
+    esac
+    printf '%s\n' "$d"
 }
 
 # Refuse a symlink or an existing directory that is not root-owned and
@@ -42,19 +68,44 @@ if [ -e "$DIR" ]; then
     fi
 fi
 
-# Stop any old copy first (including one that used /usr/local/libexec).
-/bin/launchctl bootout system/com.local.horigipwheel 2>/dev/null || true
-/bin/sleep 1
-# /usr/local/libexec can be user-writable: only remove our two old files when
-# it is a real directory, never through a symbolic link.
-if [ -d /usr/local/libexec ] && [ ! -L /usr/local/libexec ]; then
-    /bin/rm -f /usr/local/libexec/horigipwheel-helper.sh /usr/local/libexec/wheel_config
-fi
+# Snapshot every payload into a root-only folder first.  The checkout and the
+# library paths can be swapped by the same user while sudo waits, so validate
+# the snapshot against digests taken now and do all work from the snapshot.
+TMP="$(/usr/bin/mktemp -d /private/tmp/horigipwheel-helper.XXXXXX)" || exit 1
+trap '/bin/rm -rf "$TMP"' EXIT
+NEW="$TMP/new"
+/bin/mkdir -m 755 "$NEW" || exit 1
 
-/usr/bin/install -d -o root -g wheel -m 755 "$DIR" || exit 1
-/usr/bin/install -o root -g wheel -m 755 "$HERE/daemon/horigipwheel-helper.sh" "$HELPER" || exit 1
-/usr/bin/install -o root -g wheel -m 755 "$HERE/helper/wheel_config" "$CONFIG" || exit 1
-/usr/bin/install -o root -g wheel -m 644 "$HERE/daemon/com.local.horigipwheel.plist" "$PLIST" || exit 1
+SRC_HELPER="$HERE/daemon/horigipwheel-helper.sh"
+SRC_PLIST="$HERE/daemon/com.local.horigipwheel.plist"
+SRC_CONFIG="$HERE/helper/wheel_config"
+D_HELPER="$(file_digest "$SRC_HELPER")" || exit 1
+D_PLIST="$(file_digest "$SRC_PLIST")" || exit 1
+D_CONFIG="$(file_digest "$SRC_CONFIG")" || exit 1
+/bin/cp "$SRC_HELPER" "$NEW/horigipwheel-helper.sh" || exit 1
+/bin/cp "$SRC_PLIST" "$TMP/com.local.horigipwheel.plist" || exit 1
+/bin/cp "$SRC_CONFIG" "$NEW/wheel_config" || exit 1
+if [ "$(file_digest "$NEW/horigipwheel-helper.sh")" != "$D_HELPER" ] ||
+   [ "$(file_digest "$TMP/com.local.horigipwheel.plist")" != "$D_PLIST" ] ||
+   [ "$(file_digest "$NEW/wheel_config")" != "$D_CONFIG" ]; then
+    echo "helper files changed while they were copied; not installing the helper" >&2
+    exit 1
+fi
+if [ -n "$(/usr/bin/find "$NEW" ! -type f ! -type d -print -quit 2>/dev/null)" ] ||
+   [ -L "$NEW/wheel_config" ] || [ -L "$NEW/horigipwheel-helper.sh" ]; then
+    echo "helper files contain links or special files; not installing the helper" >&2
+    exit 1
+fi
+if ! /usr/bin/file -b "$NEW/wheel_config" | /usr/bin/grep -q 'Mach-O'; then
+    echo "wheel_config is not a Mach-O binary; not installing the helper" >&2
+    exit 1
+fi
+/bin/chmod -R -N "$NEW" || exit 1
+/usr/bin/xattr -cr "$NEW" || exit 1
+/bin/chmod -N "$TMP/com.local.horigipwheel.plist" || exit 1
+/usr/bin/xattr -cr "$TMP/com.local.horigipwheel.plist" || exit 1
+/bin/chmod 755 "$NEW/horigipwheel-helper.sh" "$NEW/wheel_config" || exit 1
+/bin/chmod 644 "$TMP/com.local.horigipwheel.plist" || exit 1
 
 # A bundled dependency must be a single plain file name next to wheel_config:
 # no slashes and no ".." (so @loader_path/../../Users/... is never accepted).
@@ -70,46 +121,130 @@ is_bundled_dep() {
     return 0
 }
 
+# True only for a system library path with no "." or ".." components:
+# /usr/lib/../../tmp/libevil.dylib must not count as a system library.
+is_system_dep() {
+    case "$1" in
+        /usr/lib/*|/System/Library/*) ;;
+        *) return 1 ;;
+    esac
+    case "/$1/" in
+        *"/../"*|*"/./"*) return 1 ;;
+    esac
+    return 0
+}
+
 # wheel_config may link a non-system library such as Homebrew libusb.  A root
 # daemon must never load a library from a user-writable folder: copy each
 # non-system dependency into the root-owned folder and point wheel_config at
-# the copy with @loader_path.
+# the copy with @loader_path.  Build everything in $NEW first; the running
+# service is stopped only after all checks pass.
+DEPS="$(otool_deps "$NEW/wheel_config")" || {
+    echo "could not inspect wheel_config dependencies" >&2
+    exit 1
+}
 while IFS= read -r dep; do
-    case "$dep" in
-        /usr/lib/*|/System/Library/*) continue ;;
-    esac
+    [ -z "$dep" ] && continue
+    if is_system_dep "$dep"; then continue; fi
     if is_bundled_dep "$dep"; then continue; fi
     if [ ! -f "$dep" ]; then
         echo "missing library for wheel_config: $dep" >&2
         exit 1
     fi
     base="$(/usr/bin/basename "$dep")"
-    lib="$DIR/$base"
-    /usr/bin/install -o root -g wheel -m 755 "$dep" "$lib" || exit 1
-    /usr/bin/install_name_tool -change "$dep" "@loader_path/$base" "$CONFIG" || exit 1
+    case "$base" in
+        ""|*/*|*..*) echo "unsafe library name for wheel_config: $dep" >&2; exit 1 ;;
+    esac
+    lib="$NEW/$base"
+    D_DEP="$(file_digest "$dep")" || {
+        echo "could not read library $dep" >&2
+        exit 1
+    }
+    /bin/cp "$dep" "$lib" || exit 1
+    if [ "$(file_digest "$lib")" != "$D_DEP" ]; then
+        echo "library changed while it was copied: $dep" >&2
+        exit 1
+    fi
+    /bin/chmod -R -N "$lib" || exit 1
+    /usr/bin/xattr -cr "$lib" || exit 1
+    /bin/chmod 755 "$lib" || exit 1
+    /usr/bin/install_name_tool -change "$dep" "@loader_path/$base" "$NEW/wheel_config" || exit 1
     /usr/bin/install_name_tool -id "@loader_path/$base" "$lib" || exit 1
     /usr/bin/codesign --force --sign - "$lib" >/dev/null 2>&1 || {
         echo "could not sign the copied library $lib; not starting the helper" >&2
         exit 1
     }
     # The copied library itself may only depend on system libraries.
+    SUBDEPS="$(otool_deps "$lib")" || {
+        echo "could not inspect library $lib" >&2
+        exit 1
+    }
     while IFS= read -r sub; do
+        [ -z "$sub" ] && continue
         if is_bundled_dep "$sub"; then continue; fi
-        case "$sub" in
-            /usr/lib/*|/System/Library/*) ;;
-            *) echo "library $lib depends on non-system library $sub; not starting the helper" >&2; exit 1 ;;
-        esac
-    done < <(otool_deps "$lib")
-done < <(otool_deps "$CONFIG")
+        if ! is_system_dep "$sub"; then
+            echo "library $lib depends on non-system library $sub; not starting the helper" >&2
+            exit 1
+        fi
+    done <<< "$SUBDEPS"
+done <<< "$DEPS"
+
 # install_name_tool invalidates the code signature: sign the copy again.
-/usr/bin/codesign --force --sign - "$CONFIG" >/dev/null 2>&1 || {
-    echo "could not sign $CONFIG; not starting the helper" >&2
+/usr/bin/codesign --force --sign - "$NEW/wheel_config" >/dev/null 2>&1 || {
+    echo "could not sign $NEW/wheel_config; not starting the helper" >&2
     exit 1
 }
-/bin/chmod 755 "$CONFIG"
+/bin/chmod 755 "$NEW/wheel_config" || exit 1
+/bin/chmod -R -N "$NEW" || exit 1
+/usr/bin/xattr -cr "$NEW" || exit 1
+
+# Final dependency check on the root-owned staging copy.
+FINAL_DEPS="$(otool_deps "$NEW/wheel_config")" || {
+    echo "could not inspect wheel_config; not starting the helper" >&2
+    exit 1
+}
+while IFS= read -r dep; do
+    [ -z "$dep" ] && continue
+    if is_system_dep "$dep"; then continue; fi
+    case "$dep" in
+        @loader_path/*)
+            if ! is_bundled_dep "$dep"; then
+                echo "unsafe bundled library path for wheel_config: $dep; not starting the helper" >&2
+                exit 1
+            fi
+            bundled="$NEW/${dep#@loader_path/}"
+            if [ ! -f "$bundled" ] || [ -L "$bundled" ]; then
+                echo "missing bundled library for wheel_config: $dep; not starting the helper" >&2
+                exit 1
+            fi
+            ;;
+        *) echo "wheel_config still depends on user-writable library $dep; not starting the helper" >&2; exit 1 ;;
+    esac
+done <<< "$FINAL_DEPS"
+
+# Stop any old copy first (including one that used /usr/local/libexec).
+/bin/launchctl bootout system/com.local.horigipwheel 2>/dev/null || true
+/bin/sleep 1
+# /usr/local/libexec can be user-writable: only remove our two old files when
+# it is a real directory, never through a symbolic link.
+if [ -d /usr/local/libexec ] && [ ! -L /usr/local/libexec ]; then
+    /bin/rm -f /usr/local/libexec/horigipwheel-helper.sh /usr/local/libexec/wheel_config
+fi
+
+# Replace the helper folder from the validated staging copy.
+/bin/rm -rf "$DIR" || exit 1
+/usr/bin/install -d -o root -g wheel -m 755 "$DIR" || exit 1
+/bin/cp -R "$NEW/." "$DIR/" || exit 1
+/usr/sbin/chown -R root:wheel "$DIR" || exit 1
+/bin/chmod -R 755 "$DIR" || exit 1
+/bin/chmod -R -N "$DIR" || exit 1
+/usr/bin/xattr -cr "$DIR" || exit 1
+/usr/bin/install -o root -g wheel -m 644 "$TMP/com.local.horigipwheel.plist" "$PLIST" || exit 1
+/bin/chmod -N "$PLIST" || exit 1
+/usr/bin/xattr -cr "$PLIST" || exit 1
 
 # Check again after the copy: every file in the helper folder must be
-# root-owned and read-only for group and others.
+# root-owned and read-only for group and others, and the plist must match.
 OWNER="$(/usr/bin/stat -f '%u:%g:%Sp' "$DIR" 2>/dev/null)"
 if [ -L "$DIR" ] || [ "$OWNER" != "0:0:drwxr-xr-x" ]; then
     echo "unsafe helper directory $DIR ($OWNER); not starting the helper" >&2
@@ -127,30 +262,19 @@ if [ "$OWNER" != "0:0:-rw-r--r--" ]; then
     echo "unsafe helper plist $PLIST ($OWNER); not starting the helper" >&2
     exit 1
 fi
-# Final check: wheel_config must only load system libraries or files that sit
-# next to it in the root-owned folder.
-while IFS= read -r dep; do
-    case "$dep" in
-        /usr/lib/*|/System/Library/*) ;;
-        @loader_path/*)
-            if ! is_bundled_dep "$dep"; then
-                echo "unsafe bundled library path for wheel_config: $dep; not starting the helper" >&2
-                exit 1
-            fi
-            bundled="$DIR/${dep#@loader_path/}"
-            if [ ! -f "$bundled" ] || [ -L "$bundled" ]; then
-                echo "missing bundled library for wheel_config: $dep; not starting the helper" >&2
-                exit 1
-            fi
-            ;;
-        *) echo "wheel_config still depends on user-writable library $dep; not starting the helper" >&2; exit 1 ;;
-    esac
-done < <(otool_deps "$CONFIG")
 
 echo "=== (re)start helper service ==="
 /bin/launchctl enable system/com.local.horigipwheel 2>&1 || true
-/bin/launchctl bootstrap system "$PLIST" 2>&1
+if ! /bin/launchctl bootstrap system "$PLIST" 2>&1; then
+    echo "could not start helper service" >&2
+    exit 1
+fi
 /bin/sleep 1
+if ! /bin/launchctl print system/com.local.horigipwheel >/dev/null 2>&1; then
+    echo "helper service is not running" >&2
+    exit 1
+fi
 /bin/launchctl print system/com.local.horigipwheel 2>&1 | /usr/bin/grep -E 'state =|path =|program =' | /usr/bin/head -5
 echo "=== log ==="
 /usr/bin/tail -5 /var/log/horigipwheel.log 2>/dev/null || true
+exit 0

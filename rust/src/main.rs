@@ -36,6 +36,23 @@ fn main() {
         exit(2);
     }
 
+    const CLI_MODES: &[&str] = &["--background-agent", "--check-updates", "--stage-update", "--apply-config"];
+    let active_modes: Vec<&str> = CLI_MODES
+        .iter()
+        .filter(|m| args.iter().any(|a| a == **m))
+        .copied()
+        .collect();
+    if args.iter().any(|a| a == "--demo") {
+        if let Some(mode) = active_modes.first() {
+            eprintln!("--demo cannot be combined with {}", mode);
+            exit(2);
+        }
+    }
+    if active_modes.len() > 1 {
+        eprintln!("choose only one of: {}", active_modes.join(", "));
+        exit(2);
+    }
+
     if args.iter().any(|a| a == "--background-agent") {
         agent::run_background_agent();
     } else if args.iter().any(|a| a == "--check-updates") {
@@ -55,7 +72,7 @@ fn main() {
             release.as_ref().map(|r| r.version.clone()).unwrap_or_else(|| "none".into()),
             newer,
             release.as_ref().and_then(|r| r.asset_name.clone()).map(|s| store::log_safe(&s)).unwrap_or_else(|| "none".into()),
-            kext.unwrap_or_else(|| "none".into()),
+            kext.as_deref().map(store::log_safe).unwrap_or_else(|| "none".into()),
             kext_newer
         );
         exit(if release.is_some() { 0 } else { 1 });
@@ -72,25 +89,31 @@ fn main() {
         // A kext-only update reuses an app whose version equals the running one.
         let same_app = models::compare_versions(&release.version, &update::current_version()) == 0;
         if let Err(e) = update::download_and_stage(&release, same_app) {
-            println!("stage failed: {}", e);
+            println!("stage failed: {}", store::log_safe(&e));
             exit(1);
         }
-        println!("staged {}", update::staged_version().unwrap_or_else(|| "?".into()));
+        println!("staged {}", store::log_safe(&update::staged_version().unwrap_or_else(|| "?".into())));
         exit(0);
     } else if args.iter().any(|a| a == "--apply-config") {
         store::setup_log();
         let mut client = driver::DriverClient::new();
+        let mut applied = false;
         if client.open_and_get_info().is_some() {
             if let Some(saved) = store::load_config() {
                 if client.set_config(&saved) {
                     store::agent_log(&format!("Applied saved settings (one-shot): {}", saved.summary()));
+                    applied = true;
                 } else {
                     store::agent_log(&format!("One-shot apply failed: {}", client.last_error));
                 }
+            } else {
+                store::agent_log("One-shot apply skipped: no saved settings file");
             }
+        } else {
+            store::agent_log(&format!("One-shot apply skipped: driver not available ({})", client.last_error));
         }
         client.close();
-        exit(0);
+        exit(if applied { 0 } else { 1 });
     } else if let Err(e) = gui::run_gui() {
         eprintln!("could not start the window: {}", e);
         exit(1);
