@@ -528,6 +528,7 @@ test("install script embeds the stored digest, checks it first and is valid shel
     let script = UpdateChecker.makeInstallScript()
     expect(script.contains(digest), "script embeds the recorded digest")
     expect(script.contains("exit 29"), "script aborts with 29 on mismatch")
+    expect(script.contains("tr -d '[:space:][:cntrl:]'"), "root check normalizes whitespace like the user-side check")
     expect(script.contains(UpdateChecker.treeDigestFunction), "digest function embedded")
     let snapshotRange = script.range(of: "/bin/cp -R \"$NEWAPP\" \"$SNAP\"")
     let checkRange = script.range(of: "digest_tree \"$SNAP\"")
