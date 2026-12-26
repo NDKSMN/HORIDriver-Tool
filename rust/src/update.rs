@@ -533,7 +533,7 @@ TMP="$(/usr/bin/mktemp -d /private/tmp/horidriver-update.XXXXXX)" || exit 19
 trap '/bin/rm -rf "$TMP"' EXIT
 SNAP="$TMP/app"
 KEXT="$SNAP/Contents/Resources/HORIGIPWheel.kext"
-/usr/bin/ditto "$NEWAPP" "$SNAP" || exit 19
+/bin/cp -R "$NEWAPP" "$SNAP" || exit 19
 if [ -n "$(/usr/bin/find "$SNAP" ! -type f ! -type d -print -quit 2>/dev/null)" ]; then
     echo "The staged update contains links or special files. Nothing was installed." >&2
     exit 30
@@ -547,6 +547,7 @@ fi
 PB=/usr/libexec/PlistBuddy
 if [ -n "$EXPECTED_VERSION" ]; then
     GOT_VER="$("$PB" -c "Print :CFBundleShortVersionString" "$SNAP/Contents/Info.plist" 2>/dev/null || true)"
+    GOT_VER="${{GOT_VER#v}}"; GOT_VER="${{GOT_VER#V}}"
     if [ "$GOT_VER" != "$EXPECTED_VERSION" ]; then
         echo "The staged update version does not match the release. Nothing was installed." >&2
         exit 32
@@ -557,6 +558,7 @@ if [ -n "$EXPECTED_VERSION" ]; then
         exit 32
     fi
     KEXT_VERSION="$("$PB" -c "Print :CFBundleShortVersionString" "$SNAP/Contents/Resources/HORIGIPWheel.kext/Contents/Info.plist" 2>/dev/null || true)"
+    KEXT_VERSION="${{KEXT_VERSION#v}}"; KEXT_VERSION="${{KEXT_VERSION#V}}"
     if [ "$KEXT_VERSION" != "$EXPECTED_VERSION" ]; then
         echo "The staged update kext version does not match the release. Nothing was installed." >&2
         exit 32
@@ -595,7 +597,6 @@ if [ -d "$KEXT" ]; then
     /usr/bin/xattr -cr /Library/Extensions/HORIGIPWheel.kext || exit 31
     /usr/bin/kmutil load -z -p /Library/Extensions/HORIGIPWheel.kext 2>&1 || true
 fi
-/bin/rm -rf {staging} 2>/dev/null || true
 echo "install-ok"
 exit 0
 "#,
@@ -603,7 +604,6 @@ exit 0
         app = shell_quote(INSTALLED_APP_PATH),
         expected_version = shell_quote(expected_version),
         expected_edition = shell_quote(EDITION),
-        staging = shell_quote(&store::staging_dir().to_string_lossy()),
         digest = digest,
         DIGEST_FN = store::tree_digest_function()
     )
@@ -982,7 +982,7 @@ mod tests {
         assert!(script.contains("GOT=\"$(digest_tree \"$SNAP\")\""));
         assert!(script.contains("exit 29") && script.contains("exit 30"));
         assert!(script.contains("mktemp -d") && script.contains("! -type f ! -type d"));
-        let snapshot = script.find("ditto \"$NEWAPP\" \"$SNAP\"").unwrap();
+        let snapshot = script.find("cp -R \"$NEWAPP\" \"$SNAP\"").unwrap();
         let check = script.find("digest_tree \"$SNAP\"").unwrap();
         let stop = script.find("pgrep -x HORIDriverTool").unwrap();
         let copy = script.find("ditto \"$SNAP\" \"$NEWAPP2\"").unwrap();

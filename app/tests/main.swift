@@ -529,7 +529,7 @@ test("install script embeds the stored digest, checks it first and is valid shel
     expect(script.contains(digest), "script embeds the recorded digest")
     expect(script.contains("exit 29"), "script aborts with 29 on mismatch")
     expect(script.contains(UpdateChecker.treeDigestFunction), "digest function embedded")
-    let snapshotRange = script.range(of: "/usr/bin/ditto \"$NEWAPP\" \"$SNAP\"")
+    let snapshotRange = script.range(of: "/bin/cp -R \"$NEWAPP\" \"$SNAP\"")
     let checkRange = script.range(of: "digest_tree \"$SNAP\"")
     let stopRange = script.range(of: "pgrep -x HORIDriverTool")
     let copyRange = script.range(of: "/usr/bin/ditto \"$SNAP\" \"$NEWAPP2\"")

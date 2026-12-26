@@ -448,7 +448,7 @@ pub fn write_private_script(script: &str, path: &Path) -> std::io::Result<()> {
 
 /// Shell pipeline that prints a SHA-256 digest over every regular file in a
 /// directory tree: the relative paths in byte order, then each file's hash.
-pub(crate) const TREE_DIGEST_BODY: &str = r#"cd "$1" 2>/dev/null || exit 1; /usr/bin/find . -type f -print0 | LC_ALL=C /usr/bin/sort -z | /usr/bin/xargs -0 /usr/bin/shasum -a 256 | /usr/bin/shasum -a 256 | /usr/bin/awk '{print $1}'"#;
+pub(crate) const TREE_DIGEST_BODY: &str = r#"set -o pipefail; cd "$1" 2>/dev/null || exit 1; /usr/bin/find . -type f -print0 | LC_ALL=C /usr/bin/sort -z | /usr/bin/xargs -0 /usr/bin/shasum -a 256 | /usr/bin/shasum -a 256 | /usr/bin/awk '{print $1}'"#;
 
 /// Hash a directory tree as the user before the admin prompt.  The same
 /// pipeline runs again as root inside the install script; the install stops
@@ -477,7 +477,8 @@ pub fn tree_digest(dir: &Path) -> Option<String> {
 /// tree given as $1.  Must stay identical to TREE_DIGEST_BODY.
 pub fn tree_digest_function() -> &'static str {
     r#"digest_tree() {
-    ( cd "$1" 2>/dev/null || exit 1
+    ( set -o pipefail
+      cd "$1" 2>/dev/null || exit 1
       /usr/bin/find . -type f -print0 | LC_ALL=C /usr/bin/sort -z | /usr/bin/xargs -0 /usr/bin/shasum -a 256 | /usr/bin/shasum -a 256 | /usr/bin/awk '{print $1}' )
 }"#
 }

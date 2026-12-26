@@ -72,7 +72,7 @@ fn main() {
             release.as_ref().map(|r| r.version.clone()).unwrap_or_else(|| "none".into()),
             newer,
             release.as_ref().and_then(|r| r.asset_name.clone()).map(|s| store::log_safe(&s)).unwrap_or_else(|| "none".into()),
-            kext.unwrap_or_else(|| "none".into()),
+            kext.as_deref().map(store::log_safe).unwrap_or_else(|| "none".into()),
             kext_newer
         );
         exit(if release.is_some() { 0 } else { 1 });
@@ -89,10 +89,10 @@ fn main() {
         // A kext-only update reuses an app whose version equals the running one.
         let same_app = models::compare_versions(&release.version, &update::current_version()) == 0;
         if let Err(e) = update::download_and_stage(&release, same_app) {
-            println!("stage failed: {}", e);
+            println!("stage failed: {}", store::log_safe(&e));
             exit(1);
         }
-        println!("staged {}", update::staged_version().unwrap_or_else(|| "?".into()));
+        println!("staged {}", store::log_safe(&update::staged_version().unwrap_or_else(|| "?".into())));
         exit(0);
     } else if args.iter().any(|a| a == "--apply-config") {
         store::setup_log();

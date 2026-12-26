@@ -560,7 +560,8 @@ enum UpdateChecker {
     /// over the files in the tree given as $1.  Must match treeDigest.
     static let treeDigestFunction = """
     digest_tree() {
-        ( cd "$1" 2>/dev/null || exit 1
+        ( set -o pipefail
+          cd "$1" 2>/dev/null || exit 1
           /usr/bin/find . -type f -print0 | LC_ALL=C /usr/bin/sort -z | /usr/bin/xargs -0 /usr/bin/shasum -a 256 | /usr/bin/shasum -a 256 | /usr/bin/awk '{print $1}' )
     }
     """
@@ -571,7 +572,7 @@ enum UpdateChecker {
     static func treeDigest(_ path: String) -> String? {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/bash")
-        p.arguments = ["-c", "cd \"$1\" 2>/dev/null || exit 1; /usr/bin/find . -type f -print0 | LC_ALL=C /usr/bin/sort -z | /usr/bin/xargs -0 /usr/bin/shasum -a 256 | /usr/bin/shasum -a 256 | /usr/bin/awk '{print $1}'", "bash", path]
+        p.arguments = ["-c", "set -o pipefail; cd \"$1\" 2>/dev/null || exit 1; /usr/bin/find . -type f -print0 | LC_ALL=C /usr/bin/sort -z | /usr/bin/xargs -0 /usr/bin/shasum -a 256 | /usr/bin/shasum -a 256 | /usr/bin/awk '{print $1}'", "bash", path]
         let pipe = Pipe()
         p.standardOutput = pipe
         p.standardError = FileHandle.nullDevice
@@ -613,7 +614,7 @@ enum UpdateChecker {
         trap '/bin/rm -rf "$TMP"' EXIT
         SNAP="$TMP/app"
         KEXT="$SNAP/Contents/Resources/HORIGIPWheel.kext"
-        /usr/bin/ditto "$NEWAPP" "$SNAP" || exit 19
+        /bin/cp -R "$NEWAPP" "$SNAP" || exit 19
         if [ -n "$(/usr/bin/find "$SNAP" ! -type f ! -type d -print -quit 2>/dev/null)" ]; then
             echo "The staged update contains links or special files. Nothing was installed." >&2
             exit 30
@@ -627,6 +628,7 @@ enum UpdateChecker {
         PB=/usr/libexec/PlistBuddy
         if [ -n "$EXPECTED_VERSION" ]; then
             GOT_VER="$("$PB" -c "Print :CFBundleShortVersionString" "$SNAP/Contents/Info.plist" 2>/dev/null || true)"
+            GOT_VER="${GOT_VER#v}"; GOT_VER="${GOT_VER#V}"
             if [ "$GOT_VER" != "$EXPECTED_VERSION" ]; then
                 echo "The staged update version does not match the release. Nothing was installed." >&2
                 exit 32
@@ -637,6 +639,7 @@ enum UpdateChecker {
                 exit 32
             fi
             KEXT_VERSION="$("$PB" -c "Print :CFBundleShortVersionString" "$SNAP/Contents/Resources/HORIGIPWheel.kext/Contents/Info.plist" 2>/dev/null || true)"
+            KEXT_VERSION="${KEXT_VERSION#v}"; KEXT_VERSION="${KEXT_VERSION#V}"
             if [ "$KEXT_VERSION" != "$EXPECTED_VERSION" ]; then
                 echo "The staged update kext version does not match the release. Nothing was installed." >&2
                 exit 32
@@ -676,7 +679,6 @@ enum UpdateChecker {
             /usr/bin/xattr -cr /Library/Extensions/HORIGIPWheel.kext || exit 31
             /usr/bin/kmutil load -z -p /Library/Extensions/HORIGIPWheel.kext 2>&1 || true
         fi
-        /bin/rm -rf \(shellQuote(stagingDir.path)) 2>/dev/null || true
         echo "install-ok"
         exit 0
         """

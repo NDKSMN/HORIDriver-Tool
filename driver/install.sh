@@ -1,6 +1,7 @@
 #!/bin/bash
 # Install (or reload) HORIGIPWheel.kext. Run as root (e.g. via approved elevation).
 set -u
+set -o pipefail
 # Never take commands from user-writable /usr/local/bin as root.
 PATH=/usr/bin:/bin:/usr/sbin:/sbin
 export PATH
@@ -18,11 +19,13 @@ if [ -n "$(/usr/bin/find "$SRC" ! -type f ! -type d -print -quit 2>/dev/null)" ]
     exit 1
 fi
 digest_tree() {
-    ( cd "$1" 2>/dev/null || exit 1
+    ( set -o pipefail
+      cd "$1" 2>/dev/null || exit 1
       /usr/bin/find . -type f -print0 | LC_ALL=C /usr/bin/sort -z | /usr/bin/xargs -0 /usr/bin/shasum -a 256 | /usr/bin/shasum -a 256 | /usr/bin/awk '{print $1}' )
 }
 D_BEFORE="$(digest_tree "$SRC")" || exit 1
-if [ -z "$D_BEFORE" ]; then echo "could not hash $SRC" >&2; exit 1; fi
+if [ "${#D_BEFORE}" -ne 64 ]; then echo "could not hash $SRC" >&2; exit 1; fi
+case "$D_BEFORE" in *[!0-9a-f]*) echo "could not hash $SRC" >&2; exit 1 ;; esac
 
 # Copy the user-writable build tree into a root-only snapshot, check it again,
 # and do the install from the verified snapshot only.
