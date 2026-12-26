@@ -8,6 +8,7 @@ enum BackgroundAgent {
     static func run() -> Never {
         AppLog.setup()
         AppLog.log("Background agent started", source: "agent")
+        UpdateNotifier.setUp()
 
         let client = DriverClient()
         var lastEntryID: UInt64 = 0
@@ -57,9 +58,12 @@ enum BackgroundAgent {
                 client.close()
             }
             // Checks GitHub releases every 4 hours, downloads a newer app +
-            // kext in the background, installs it and asks for a restart.
+            // kext in the background, installs it and posts a restart notice.
             UpdateAgent.tickIfDue()
-            Thread.sleep(forTimeInterval: 2.0)
+            // Run the main run loop instead of sleeping so macOS can deliver
+            // notification action clicks (Restart Now / Do it later) to the
+            // UNUserNotificationCenter delegate.
+            RunLoop.current.run(until: Date().addingTimeInterval(2.0))
         }
     }
 }

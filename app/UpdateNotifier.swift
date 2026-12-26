@@ -1,0 +1,151 @@
+import Foundation
+import UserNotifications
+
+/// Posts the "update installed, restart needed" notice as a normal macOS
+/// notification with "Restart Now" and "Do it later" actions.  There is no
+/// dialog or popup.  The background worker prepares the delegate and handles
+/// the action the user chooses.  macOS asks for notification permission the
+/// first time the worker posts a restart notice.
+enum UpdateNotifier {
+    static let categoryID = "HORIDRIVER_UPDATE_RESTART"
+    static let restartActionID = "HORIDRIVER_RESTART_NOW"
+    static let doItLaterActionID = "HORIDRIVER_DO_IT_LATER"
+    static let requestIDPrefix = "horidriver-update-restart"
+    static let threadID = "horidriver-update"
+    static let title = "Update installed"
+    static let restartTitle = "Restart Now"
+    static let doItLaterTitle = "Do it later"
+
+    enum RestartChoice: Equatable {
+        case restartNow
+        case doItLater
+        case dismissed
+        case opened
+        case unknown
+    }
+
+    static func body(version: String) -> String {
+        "HORIDriver Tool \(version) is installed. Restart your Mac to use it."
+    }
+
+    /// Map a notification action identifier to what the worker should do.
+    /// Only the explicit "Restart Now" action restarts the Mac.
+    static func restartChoice(for actionIdentifier: String) -> RestartChoice {
+        switch actionIdentifier {
+        case restartActionID: return .restartNow
+        case doItLaterActionID: return .doItLater
+        case UNNotificationDefaultActionIdentifier: return .opened
+        case UNNotificationDismissActionIdentifier: return .dismissed
+        default: return .unknown
+        }
+    }
+
+    /// Add (or refresh) the notification category.  The category is what makes
+    /// the "Restart Now" and "Do it later" buttons appear on the notification.
+    static func configureCategories(_ center: UNUserNotificationCenter) {
+        let restart = UNNotificationAction(identifier: restartActionID, title: restartTitle, options: [])
+        let later = UNNotificationAction(identifier: doItLaterActionID, title: doItLaterTitle, options: [])
+        let category = UNNotificationCategory(
+            identifier: categoryID,
+            actions: [restart, later],
+            intentIdentifiers: [],
+            options: [.customDismissAction]
+        )
+        center.setNotificationCategories([category])
+    }
+
+    /// Prepare the background worker to post update notifications and receive
+    /// the chosen action from the notification.
+    static func setUp() {
+        let center = UNUserNotificationCenter.current()
+        configureCategories(center)
+        center.delegate = sharedDelegate
+    }
+
+    /// Post the restart notice.  No dialog is shown; the user chooses in the
+    /// notification, or ignores it and restarts later.  The first call asks
+    /// macOS for notification permission; later calls use the saved answer.
+    static func notifyUpdateInstalled(version: String) {
+        let center = UNUserNotificationCenter.current()
+        configureCategories(center)
+        center.requestAuthorization(options: [.alert, .sound]) { granted, error in
+            if let error = error {
+                AppLog.log("Update notification permission error: \(error.localizedDescription)", source: "agent")
+                return
+            }
+            guard granted else {
+                AppLog.log("Update notification not shown: notifications are not allowed in System Settings", source: "agent")
+                return
+            }
+            addUpdateNotification(center: center, version: version)
+        }
+    }
+
+    private static func addUpdateNotification(center: UNUserNotificationCenter, version: String) {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body(version: version)
+        content.sound = .default
+        content.categoryIdentifier = categoryID
+        content.threadIdentifier = threadID
+        content.userInfo = ["version": version]
+        let request = UNNotificationRequest(
+            identifier: "\(requestIDPrefix)-\(version)",
+            content: content,
+            trigger: nil
+        )
+        center.add(request) { error in
+            if let error = error {
+                AppLog.log("Could not show update notification: \(error.localizedDescription)", source: "agent")
+            } else {
+                AppLog.log("Update notification posted for \(version)", source: "agent")
+            }
+        }
+    }
+
+    /// Retained for the lifetime of the process: UNUserNotificationCenter keeps
+    /// only a weak reference to its delegate.
+    private static let sharedDelegate = Delegate()
+
+    private final class Delegate: NSObject, UNUserNotificationCenterDelegate {
+        func userNotificationCenter(
+            _ center: UNUserNotificationCenter,
+            willPresent notification: UNNotification,
+            withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+        ) {
+            // Show the banner and play the sound even while HORIDriver Tool is open.
+            completionHandler([.banner, .list, .sound])
+        }
+
+        func userNotificationCenter(
+            _ center: UNUserNotificationCenter,
+            didReceive response: UNNotificationResponse,
+            withCompletionHandler completionHandler: @escaping () -> Void
+        ) {
+            UpdateNotifier.handle(
+                choice: UpdateNotifier.restartChoice(for: response.actionIdentifier),
+                version: response.notification.request.content.userInfo["version"] as? String
+            )
+            completionHandler()
+        }
+    }
+
+    static func handle(choice: RestartChoice, version: String?) {
+        let label = version ?? UpdateChecker.loadState().installedVersion ?? "update"
+        switch choice {
+        case .restartNow:
+            AppLog.log("Restart now chosen from update notification", source: "agent")
+            DispatchQueue.global(qos: .userInitiated).async {
+                UpdateChecker.restartNow()
+            }
+        case .doItLater:
+            AppLog.log("Restart postponed by user after installing \(label)", source: "agent")
+        case .dismissed:
+            AppLog.log("Update notification dismissed; restart postponed after installing \(label)", source: "agent")
+        case .opened:
+            AppLog.log("Update notification opened without choosing Restart Now; restart postponed after installing \(label)", source: "agent")
+        case .unknown:
+            AppLog.log("Update notification returned an unknown action; restart postponed", source: "agent")
+        }
+    }
+}

@@ -125,6 +125,36 @@ for name in [
     if name not in readme:
         fail(f"README.md: project tree does not list {name}")
 
+# Update restart notice: both editions use the same macOS notification
+# category, action ids, titles and body, and neither edition shows the old
+# blocking dialog.
+notifier_files = {
+    "SwiftUI notifier": read("app/UpdateNotifier.swift"),
+    "Rust notifier": read("rust/src/notify.rs"),
+}
+for identifier in [
+    "HORIDRIVER_UPDATE_RESTART",
+    "HORIDRIVER_RESTART_NOW",
+    "HORIDRIVER_DO_IT_LATER",
+    "Update installed",
+    "Restart Now",
+    "Do it later",
+    "Restart your Mac to use it.",
+]:
+    for edition, text in notifier_files.items():
+        if identifier not in text:
+            fail(f"{edition} is missing update notification text {identifier!r}")
+for rel in [
+    "app/UpdateChecker.swift",
+    "app/UpdateNotifier.swift",
+    "rust/src/update.rs",
+    "rust/src/notify.rs",
+]:
+    text = read(rel)
+    for banned in ["display dialog", "runAppleScriptDialog", "run_apple_script_dialog"]:
+        if banned in text:
+            fail(f"{rel}: old update dialog code is still present ({banned!r})")
+
 # One shared version across the kext, both apps, Cargo.toml and Cargo.lock.
 app_plist = read("app/Resources/Info.plist")
 kext_plist = read("driver/HORIGIPWheel/Info.plist")

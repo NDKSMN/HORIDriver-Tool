@@ -43,7 +43,6 @@ struct UpdateState: Codable {
 enum UpdateChecker {
     static let appName = "HORIDriver Tool.app"
     static let installedAppPath = "/Applications/HORIDriver Tool.app"
-    static let successMessage = "New updates are installed successfully! Please restart for changes to take effect."
 
     /// Ephemeral session: no cookies, no cache and no stored credentials.
     private static let session: URLSession = {
@@ -494,8 +493,9 @@ enum UpdateChecker {
     }
 
     /// Script that replaces the installed app + kext from the staging folder.
-    /// It does NOT restart the Mac: the agent shows the restart message after
-    /// this succeeds and restarts only if the user clicks "Restart Now".
+    /// It does NOT restart the Mac: the agent posts a notification after
+    /// this succeeds and restarts only if the user clicks "Restart Now" in
+    /// the notification.
     /// Run as root through osascript.
     /// Shell function for generated install scripts: prints a SHA-256 digest
     /// over the files in the tree given as $1.  Must match treeDigest.
@@ -668,43 +668,8 @@ enum UpdateChecker {
 
 /// Runs inside the background agent: checks GitHub every 4 hours, downloads a
 /// newer app + kext in the background, installs both with one admin prompt and
-/// tells the user to restart.  Runs at login with no window.
+/// posts a restart notification.  Runs at login with no window.
 enum UpdateAgent {
-    static func runAppleScriptDialog(message: String, buttons: [String], defaultButton: Int = 2) -> String? {
-        guard !buttons.isEmpty else { return nil }
-        let escaped = message
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
-        let buttonList = buttons.map { "\"\($0)\"" }.joined(separator: ", ")
-        let def = max(1, min(defaultButton, buttons.count))
-        let script = "display dialog \"\(escaped)\" buttons {\(buttonList)} default button \(def) with title \"HORIDriver Tool\" with icon note giving up after 120"
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        process.arguments = ["-e", script]
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-        do {
-            try process.run()
-        } catch {
-            return nil
-        }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        return dialogAnswer(String(decoding: data, as: UTF8.self))
-    }
-
-    /// Button text from a `display dialog` result.  A dialog that timed out
-    /// is no answer even when the text also names the default button
-    /// (`gave up:true`): that must never trigger a restart.
-    static func dialogAnswer(_ out: String) -> String? {
-        guard !out.contains("gave up:true") else { return nil }
-        guard let range = out.range(of: "button returned:") else { return nil }
-        let tail = out[range.upperBound...]
-        let value = (tail.split(separator: ",").first.map(String.init) ?? String(tail))
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return value.isEmpty ? nil : value
-    }
 
     /// Called often (every ~2 s) by the background agent.  It only does work
     /// when a 4-hour check is due or a downloaded update is waiting to install.
@@ -784,8 +749,8 @@ enum UpdateAgent {
         _ = install(staged: ready, state: &state)
     }
 
-    /// Install the staged update, save the pending-restart state and show the
-    /// restart message.  Returns true when the install succeeded.
+    /// Install the staged update, save the pending-restart state and post the
+    /// restart notification.  Returns true when the install succeeded.
     private static func install(staged: String, state: inout UpdateState) -> Bool {
         if UpdateChecker.installStaged() {
             // The install script also removes staging; do it here too so a
@@ -797,16 +762,7 @@ enum UpdateAgent {
             state.lastAttemptAt = nil
             UpdateChecker.saveState(state)
             AppLog.log("Update \(staged) installed; restart pending", source: "agent")
-            let answer = runAppleScriptDialog(
-                message: UpdateChecker.successMessage,
-                buttons: ["Later", "Restart Now"],
-                defaultButton: 2
-            )
-            if answer == "Restart Now" {
-                UpdateChecker.restartNow()
-            } else {
-                AppLog.log("Restart postponed by user after installing \(staged)", source: "agent")
-            }
+            UpdateNotifier.notifyUpdateInstalled(version: staged)
             return true
         }
         UpdateChecker.clearStaging()
