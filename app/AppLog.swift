@@ -71,8 +71,17 @@ enum AppLog {
             _ = writeOwnerOnly(Data(tail.utf8), to: fileURL)
         } else {
             // The log can sit in a shared ~/Library/Logs folder: keep it
-            // readable by the user only.
-            _ = chmod(fileURL.path, 0o600)
+            // readable by the user only.  Open the file and chmod the fd,
+            // never a path that could be swapped for a symlink after lstat.
+            let fd = open(fileURL.path, O_WRONLY | O_NOFOLLOW | O_NONBLOCK)
+            if fd >= 0 {
+                var opened = stat()
+                if fstat(fd, &opened) == 0,
+                   (opened.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG) {
+                    _ = fchmod(fd, 0o600)
+                }
+                close(fd)
+            }
         }
     }
 
@@ -101,7 +110,7 @@ enum AppLog {
             // O_APPEND makes every write atomic at end-of-file, so the app and
             // the background agent (separate processes) cannot overwrite each
             // other's lines.
-            let fd = open(fileURL.path, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW, 0o600)
+            let fd = open(fileURL.path, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_NONBLOCK, 0o600)
             guard fd >= 0 else { return }
             defer { close(fd) }
             var st = stat()
@@ -114,7 +123,7 @@ enum AppLog {
 
     static func readTail(maxBytes: Int) -> String {
         guard maxBytes > 0 else { return "" }
-        let fd = open(fileURL.path, O_RDONLY | O_NOFOLLOW)
+        let fd = open(fileURL.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
         guard fd >= 0 else { return "" }
         defer { close(fd) }
         var st = stat()

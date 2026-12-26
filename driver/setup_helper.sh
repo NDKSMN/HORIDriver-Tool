@@ -4,6 +4,7 @@
 #  - sets USB configuration 1 on the wheel so macOS publishes its interface
 # Build driver/helper/wheel_config first (see driver/helper/README.md).
 set -u
+set -o pipefail
 # Never take commands from user-writable /usr/local/bin as root.
 PATH=/usr/bin:/bin:/usr/sbin:/sbin
 export PATH
@@ -34,12 +35,23 @@ CONFIG="$DIR/wheel_config"
 # Print the non-header dependency paths of a Mach-O file (spaces allowed).
 otool_deps() {
     local out
+    if ! /usr/bin/file -b "$1" 2>/dev/null | /usr/bin/grep -q 'Mach-O'; then
+        return 1
+    fi
     out="$(/usr/bin/otool -L "$1" 2>/dev/null)" || return 1
     printf '%s\n' "$out" | /usr/bin/awk 'NR > 1 { sub(/^[ \t]+/, ""); sub(/ \(compatibility version .*$/, ""); print }'
 }
 
 file_digest() {
-    /usr/bin/shasum -a 256 "$1" | /usr/bin/awk '{ print $1 }'
+    local d
+    d="$(/usr/bin/shasum -a 256 "$1" 2>/dev/null | /usr/bin/awk '{ print $1 }')" || return 1
+    if [ "${#d}" -ne 64 ]; then
+        return 1
+    fi
+    case "$d" in
+        *[!0-9a-f]*) return 1 ;;
+    esac
+    printf '%s\n' "$d"
 }
 
 # Refuse a symlink or an existing directory that is not root-owned and

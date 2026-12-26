@@ -18,6 +18,8 @@ struct LogsView: View {
     @State private var followTail = true
     @State private var autoScrolling = false
     @State private var viewportHeight: CGFloat = 0
+    @State private var viewportWidth: CGFloat = 0
+    @State private var lastLayoutWidth: CGFloat = 0
     @State private var lastSeenText: String?
     @FocusState private var logFocused: Bool
 
@@ -74,9 +76,16 @@ struct LogsView: View {
                 .background(
                     GeometryReader { geo in
                         Color.clear
-                            .onAppear { viewportHeight = geo.size.height }
+                            .onAppear {
+                                viewportHeight = geo.size.height
+                                viewportWidth = geo.size.width
+                                lastLayoutWidth = geo.size.width
+                            }
                             .onChange(of: geo.size.height) { _, height in
                                 viewportHeight = height
+                            }
+                            .onChange(of: geo.size.width) { _, width in
+                                viewportWidth = width
                             }
                     }
                 )
@@ -136,7 +145,21 @@ struct LogsView: View {
                         // Same text: the sentinel moved because the user
                         // scrolled or the window resized.
                         let atBottom = value.y <= viewportHeight + 24
-                        if atBottom != followTail {
+                        let widthChanged = viewportWidth > 0 && lastLayoutWidth > 0
+                            && abs(viewportWidth - lastLayoutWidth) > 0.5
+                        lastLayoutWidth = viewportWidth
+                        if followTail && !atBottom && widthChanged {
+                            // A width-only resize reflowed the log taller.
+                            // Keep following instead of treating it as a
+                            // user scroll (the web UI behaves the same way).
+                            autoScrolling = true
+                            DispatchQueue.main.async {
+                                proxy.scrollTo("logBottom", anchor: .bottom)
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                                    autoScrolling = false
+                                }
+                            }
+                        } else if atBottom != followTail {
                             followTail = atBottom
                         }
                     }
@@ -145,6 +168,16 @@ struct LogsView: View {
                     // A resize can reflow the log taller or shorter.  Keep a
                     // follower pinned to the bottom, matching the web UI.
                     guard height > 0, followTail else { return }
+                    autoScrolling = true
+                    DispatchQueue.main.async {
+                        proxy.scrollTo("logBottom", anchor: .bottom)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                            autoScrolling = false
+                        }
+                    }
+                }
+                .onChange(of: viewportWidth) { _, width in
+                    guard width > 0, followTail else { return }
                     autoScrolling = true
                     DispatchQueue.main.async {
                         proxy.scrollTo("logBottom", anchor: .bottom)

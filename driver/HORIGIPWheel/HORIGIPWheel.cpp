@@ -426,7 +426,9 @@ bool HORIGIPWheel::handleStart(IOService *provider)
 
     if (!_interface->open(this, 0, NULL)) {
         LOG("could not open USB interface");
+        IOLockLock(_lock);
         _interface = NULL;
+        IOLockUnlock(_lock);
         return false;
     }
     IOLockLock(_lock);
@@ -477,7 +479,9 @@ bool HORIGIPWheel::handleStart(IOService *provider)
         if (_pipeIn) { _pipeIn->release(); _pipeIn = NULL; }
         if (_pipeOut) { _pipeOut->release(); _pipeOut = NULL; }
         closeInterface();
+        IOLockLock(_lock);
         _interface = NULL;
+        IOLockUnlock(_lock);
         return false;
     }
 
@@ -490,7 +494,9 @@ bool HORIGIPWheel::handleStart(IOService *provider)
         if (_pipeIn) { _pipeIn->release(); _pipeIn = NULL; }
         if (_pipeOut) { _pipeOut->release(); _pipeOut = NULL; }
         closeInterface();
+        IOLockLock(_lock);
         _interface = NULL;
+        IOLockUnlock(_lock);
         return false;
     }
 
@@ -1082,11 +1088,13 @@ IOReturn HORIGIPWheel::ucApplyConfig(const HORIConfigBlob *in, bool saved)
     gConfigGeneration = c.generation;
     if (gConfigLock) IOLockUnlock(gConfigLock);
 
-    // Apply the new config to the cached output immediately, then send it.
+    // Apply the new config to the cached output immediately.  Do not call
+    // emitReport here: this runs on a user-client thread, while emitReport
+    // and handleStop own the report buffer and log state on the workloop.
+    // The next input packet (or poll) sends the updated report.
     IOLockLock(_lock);
     recomputeOutputLocked();
     IOLockUnlock(_lock);
-    emitReport();
 
     if (saved) {
         int remaps = 0;

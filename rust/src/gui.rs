@@ -619,10 +619,14 @@ impl Model {
                 Ok(c) => c,
                 Err(_) => return false,
             };
-            if let Some(mut stdin) = child.stdin.take() {
-                if stdin.write_all(self.log_text.as_bytes()).is_err() {
-                    return false;
-                }
+            let wrote = match child.stdin.take() {
+                Some(mut stdin) => stdin.write_all(self.log_text.as_bytes()).is_ok(),
+                None => true,
+            };
+            if !wrote {
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
             }
             child.wait().map(|s| s.success()).unwrap_or(false)
         })();

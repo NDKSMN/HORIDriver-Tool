@@ -585,8 +585,9 @@ enum UpdateChecker {
     }
 
     /// Build the root install script.  Production passes the in-memory digest
-    /// from the validated download; the default keeps the script testable.
-    static func makeInstallScript(digest expectedDigest: String? = nil) -> String {
+    /// and version from the validated download; the defaults keep the script
+    /// testable.
+    static func makeInstallScript(digest expectedDigest: String? = nil, version expectedVersion: String = "") -> String {
         let newApp = stagedAppURL.path
         let dstApp = installedAppPath
         // The digest validated at staging time, re-checked as root before
@@ -597,6 +598,7 @@ enum UpdateChecker {
         set -u
         NEWAPP=\(shellQuote(newApp))
         APP=\(shellQuote(dstApp))
+        EXPECTED_VERSION=\(shellQuote(expectedVersion))
         \(treeDigestFunction)
         if [ ! -d "$NEWAPP" ]; then echo "staged app missing"; exit 20; fi
         # Refuse links and special files (a FIFO would block the copy) before copying.
@@ -621,6 +623,25 @@ enum UpdateChecker {
             echo "The staged update changed after it was checked. Nothing was installed." >&2
             exit 29
         fi
+        # Re-check the release identity in the root-owned snapshot as well.
+        PB=/usr/libexec/PlistBuddy
+        if [ -n "$EXPECTED_VERSION" ]; then
+            GOT_VER="$("$PB" -c "Print :CFBundleShortVersionString" "$SNAP/Contents/Info.plist" 2>/dev/null || true)"
+            if [ "$GOT_VER" != "$EXPECTED_VERSION" ]; then
+                echo "The staged update version does not match the release. Nothing was installed." >&2
+                exit 32
+            fi
+            GOT_EDITION="$("$PB" -c "Print :HORIEdition" "$SNAP/Contents/Info.plist" 2>/dev/null || true)"
+            if [ -n "$GOT_EDITION" ] && [ "$GOT_EDITION" != "swiftui" ]; then
+                echo "The staged update is not the SwiftUI edition. Nothing was installed." >&2
+                exit 32
+            fi
+            KEXT_VERSION="$("$PB" -c "Print :CFBundleShortVersionString" "$SNAP/Contents/Resources/HORIGIPWheel.kext/Contents/Info.plist" 2>/dev/null || true)"
+            if [ "$KEXT_VERSION" != "$EXPECTED_VERSION" ]; then
+                echo "The staged update kext version does not match the release. Nothing was installed." >&2
+                exit 32
+            fi
+        fi
         # Strip ACLs and extended attributes from the downloaded files before
         # they reach /Applications or /Library/Extensions.
         /bin/chmod -R -N "$SNAP" || exit 31
@@ -635,12 +656,17 @@ enum UpdateChecker {
             esac
         done
         /bin/sleep 1
+        # Prepare the new app in the root-only temp folder, then replace the
+        # destination with rename(2), which replaces a symlink instead of
+        # following it (a plain copy into a raced symlink would follow it).
+        NEWAPP2="$TMP/newapp"
+        /usr/bin/ditto "$SNAP" "$NEWAPP2" || exit 22
+        /usr/sbin/chown -R root:wheel "$NEWAPP2" || exit 23
+        /bin/chmod -R 755 "$NEWAPP2" || exit 24
+        /bin/chmod -R -N "$NEWAPP2" || exit 31
+        /usr/bin/xattr -cr "$NEWAPP2" || exit 31
         /bin/rm -rf "$APP" || exit 21
-        /usr/bin/ditto "$SNAP" "$APP" || exit 22
-        /usr/sbin/chown -R root:wheel "$APP" || exit 23
-        /bin/chmod -R 755 "$APP" || exit 24
-        /bin/chmod -R -N "$APP" || exit 31
-        /usr/bin/xattr -cr "$APP" || exit 31
+        /usr/bin/perl -e 'rename($ARGV[0], $ARGV[1]) or die "$!\n"' "$NEWAPP2" "$APP" || exit 22
         if [ -d "$KEXT" ]; then
             /bin/rm -rf /Library/Extensions/HORIGIPWheel.kext || exit 25
             /bin/cp -R "$KEXT" /Library/Extensions/HORIGIPWheel.kext || exit 26
@@ -714,12 +740,12 @@ enum UpdateChecker {
     /// only when the script finished and printed "install-ok".  The prompt is
     /// given up to 5 minutes; after that the worker keeps running.  `digest`
     /// must come from the validated download, not from the staging folder.
-    static func installStaged(digest: String) -> Bool {
+    static func installStaged(digest: String, version: String = "") -> Bool {
         guard digest.count == 64, digest.allSatisfy({ $0.isHexDigit }) else {
             AppLog.log("Staged update digest is missing; download the update again", source: "agent")
             return false
         }
-        let result = runScriptAsAdmin(makeInstallScript(digest: digest), timeout: 300)
+        let result = runScriptAsAdmin(makeInstallScript(digest: digest, version: version), timeout: 300)
         let out = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
         AppLog.log("Update install output (status \(result.status)): \(out.isEmpty ? "(none)" : out)", source: "agent")
         return result.status == 0 && out.contains("install-ok")
@@ -837,7 +863,7 @@ enum UpdateAgent {
     /// Install the staged update, save the pending-restart state and post the
     /// restart notification.  Returns true when the install succeeded.
     private static func install(staged: StagedUpdate, state: inout UpdateState) -> Bool {
-        if UpdateChecker.installStaged(digest: staged.digest) {
+        if UpdateChecker.installStaged(digest: staged.digest, version: staged.version) {
             // The install script also removes staging; do it here too so a
             // failed cleanup can never leave a staged copy behind.
             UpdateChecker.clearStaging()

@@ -103,6 +103,7 @@ pub fn load_state() -> UpdateState {
 /// Returns false when the state could not be saved.  The worker must then
 /// stop before network or install work, or it would repeat every 2 seconds.
 pub fn save_state(state: &UpdateState) -> bool {
+    static LAST_ERROR_LOG: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
     let result = (|| -> std::io::Result<()> {
         fs::create_dir_all(store::support_dir())?;
         let json = serde_json::to_string_pretty(state).unwrap_or_default();
@@ -110,9 +111,26 @@ pub fn save_state(state: &UpdateState) -> bool {
         Ok(())
     })();
     match result {
-        Ok(()) => true,
+        Ok(()) => {
+            if let Ok(mut last) = LAST_ERROR_LOG.lock() {
+                *last = None;
+            }
+            true
+        }
         Err(e) => {
-            store::agent_log(&format!("Could not save update state: {}", e));
+            let should_log = match LAST_ERROR_LOG.lock() {
+                Ok(mut last) => match *last {
+                    Some(at) if at.elapsed() < Duration::from_secs(60) => false,
+                    _ => {
+                        *last = Some(Instant::now());
+                        true
+                    }
+                },
+                Err(_) => true,
+            };
+            if should_log {
+                store::agent_log(&format!("Could not save update state: {}", e));
+            }
             false
         }
     }
@@ -478,21 +496,29 @@ pub fn staged_digest() -> Option<String> {
 /// Run as root through osascript.
 /// Build the root install script with the digest validated in memory.  The
 /// user-writable staging digest file is never read for install authorization.
-fn make_install_script_with_digest(digest: &str) -> String {
-    make_install_script_for(&staged_app_url(), digest)
+fn make_install_script_with_digest(digest: &str, version: &str) -> String {
+    build_install_script(&staged_app_url(), digest, version)
+}
+
+/// Test helper: same script without the release-version checks.
+#[cfg(test)]
+fn make_install_script_for(staged_app: &std::path::Path, digest: &str) -> String {
+    build_install_script(staged_app, digest, "")
 }
 
 /// Same script for a given staged app path and recorded digest.  The digest
 /// validated at staging time is re-checked as root before anything is stopped
 /// or copied: the staging folder is user-writable and could be swapped while
 /// the prompt is open or between staging and install.
-fn make_install_script_for(staged_app: &std::path::Path, digest: &str) -> String {
+fn build_install_script(staged_app: &std::path::Path, digest: &str, expected_version: &str) -> String {
     let new_app = staged_app.to_string_lossy().into_owned();
     format!(
         r#"#!/bin/bash
 set -u
 NEWAPP={new_app}
 APP={app}
+EXPECTED_VERSION={expected_version}
+EXPECTED_EDITION={expected_edition}
 {DIGEST_FN}
 if [ ! -d "$NEWAPP" ]; then echo "staged app missing"; exit 20; fi
 # Refuse links and special files (a FIFO would block the copy) before copying.
@@ -517,6 +543,25 @@ if [ -z "{digest}" ] || [ "$GOT" != "{digest}" ]; then
     echo "The staged update changed after it was checked. Nothing was installed." >&2
     exit 29
 fi
+# Re-check the release identity in the root-owned snapshot as well.
+PB=/usr/libexec/PlistBuddy
+if [ -n "$EXPECTED_VERSION" ]; then
+    GOT_VER="$("$PB" -c "Print :CFBundleShortVersionString" "$SNAP/Contents/Info.plist" 2>/dev/null || true)"
+    if [ "$GOT_VER" != "$EXPECTED_VERSION" ]; then
+        echo "The staged update version does not match the release. Nothing was installed." >&2
+        exit 32
+    fi
+    GOT_EDITION="$("$PB" -c "Print :HORIEdition" "$SNAP/Contents/Info.plist" 2>/dev/null || true)"
+    if [ -n "$GOT_EDITION" ] && [ "$GOT_EDITION" != "$EXPECTED_EDITION" ]; then
+        echo "The staged update is not the Rust edition. Nothing was installed." >&2
+        exit 32
+    fi
+    KEXT_VERSION="$("$PB" -c "Print :CFBundleShortVersionString" "$SNAP/Contents/Resources/HORIGIPWheel.kext/Contents/Info.plist" 2>/dev/null || true)"
+    if [ "$KEXT_VERSION" != "$EXPECTED_VERSION" ]; then
+        echo "The staged update kext version does not match the release. Nothing was installed." >&2
+        exit 32
+    fi
+fi
 # Strip ACLs and extended attributes from downloaded files before they
 # reach /Applications or /Library/Extensions.
 /bin/chmod -R -N "$SNAP" || exit 31
@@ -531,12 +576,16 @@ for pid in $(/usr/bin/pgrep -x HORIDriverTool 2>/dev/null); do
     esac
 done
 /bin/sleep 1
+# Prepare the new app in the root-only temp folder, then replace the
+# destination with rename(2), which replaces a symlink instead of following it.
+NEWAPP2="$TMP/newapp"
+/usr/bin/ditto "$SNAP" "$NEWAPP2" || exit 22
+/usr/sbin/chown -R root:wheel "$NEWAPP2" || exit 23
+/bin/chmod -R 755 "$NEWAPP2" || exit 24
+/bin/chmod -R -N "$NEWAPP2" || exit 31
+/usr/bin/xattr -cr "$NEWAPP2" || exit 31
 /bin/rm -rf "$APP" || exit 21
-/usr/bin/ditto "$SNAP" "$APP" || exit 22
-/usr/sbin/chown -R root:wheel "$APP" || exit 23
-/bin/chmod -R 755 "$APP" || exit 24
-/bin/chmod -R -N "$APP" || exit 31
-/usr/bin/xattr -cr "$APP" || exit 31
+/usr/bin/perl -e 'rename($ARGV[0], $ARGV[1]) or die "$!\n"' "$NEWAPP2" "$APP" || exit 22
 if [ -d "$KEXT" ]; then
     /bin/rm -rf /Library/Extensions/HORIGIPWheel.kext || exit 25
     /bin/cp -R "$KEXT" /Library/Extensions/HORIGIPWheel.kext || exit 26
@@ -552,6 +601,8 @@ exit 0
 "#,
         new_app = shell_quote(&new_app),
         app = shell_quote(INSTALLED_APP_PATH),
+        expected_version = shell_quote(expected_version),
+        expected_edition = shell_quote(EDITION),
         staging = shell_quote(&store::staging_dir().to_string_lossy()),
         digest = digest,
         DIGEST_FN = store::tree_digest_function()
@@ -610,27 +661,52 @@ pub(crate) fn run_osascript_timeout(script: &str, timeout_secs: u64) -> (i32, St
     };
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
-    let out_reader = std::thread::spawn(move || {
+    let (tx, rx) = std::sync::mpsc::channel::<(bool, Vec<u8>)>();
+    let tx_out = tx.clone();
+    // Keep the handles detached: a descendant can hold a pipe open after
+    // osascript exits, so normal exit uses a bounded receive, not join().
+    let _out_reader = std::thread::spawn(move || {
         let mut buf = Vec::new();
         if let Some(mut pipe) = stdout {
             let _ = pipe.read_to_end(&mut buf);
         }
-        buf
+        let _ = tx_out.send((true, buf));
     });
-    let err_reader = std::thread::spawn(move || {
+    let tx_err = tx.clone();
+    let _err_reader = std::thread::spawn(move || {
         let mut buf = Vec::new();
         if let Some(mut pipe) = stderr {
             let _ = pipe.read_to_end(&mut buf);
         }
-        buf
+        let _ = tx_err.send((false, buf));
     });
+    drop(tx);
     let start = Instant::now();
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
-                // Normal exit: the pipes are closed, so draining completes.
-                let out = out_reader.join().unwrap_or_default();
-                let err = err_reader.join().unwrap_or_default();
+                // Normal exit: collect both streams, but never wait forever
+                // if a descendant keeps a pipe open.
+                let deadline = Instant::now() + Duration::from_secs(2);
+                let mut out = Vec::new();
+                let mut err = Vec::new();
+                let mut got = 0;
+                while got < 2 {
+                    let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+                        break;
+                    };
+                    match rx.recv_timeout(left) {
+                        Ok((true, buf)) => {
+                            out = buf;
+                            got += 1;
+                        }
+                        Ok((false, buf)) => {
+                            err = buf;
+                            got += 1;
+                        }
+                        Err(_) => break,
+                    }
+                }
                 let mut text = String::from_utf8_lossy(&out).into_owned();
                 text.push_str(&String::from_utf8_lossy(&err));
                 return (status.code().unwrap_or(-1), text);
@@ -666,12 +742,12 @@ pub(crate) fn run_osascript_timeout(script: &str, timeout_secs: u64) -> (i32, St
 /// Install the staged app + kext through one admin prompt.  Returns true
 /// only when the script finished and printed "install-ok".  `digest` must come
 /// from the validated download, not from the staging folder.
-pub fn install_staged_with_digest(digest: &str) -> bool {
+pub fn install_staged_with_digest(digest: &str, version: &str) -> bool {
     if !(digest.len() == 64 && digest.chars().all(|c| c.is_ascii_hexdigit())) {
         store::agent_log("Staged update digest is missing; download the update again");
         return false;
     }
-    let script = make_install_script_with_digest(digest);
+    let script = make_install_script_with_digest(digest, version);
     let (status, output) = run_script_as_admin(&script, 300);
     let out = output.trim().to_string();
     store::agent_log(&format!(
@@ -805,7 +881,7 @@ pub fn tick_if_due() {
 /// Install the staged update, save the pending-restart state and post the
 /// restart notification.  Returns true when the install succeeded.
 fn install(version: &str, digest: &str, state: &mut UpdateState) -> bool {
-    if install_staged_with_digest(digest) {
+    if install_staged_with_digest(digest, version) {
         // The install script also removes staging; do it here too so a
         // failed cleanup can never leave a staged copy behind.
         clear_staging();
@@ -909,9 +985,11 @@ mod tests {
         let snapshot = script.find("ditto \"$NEWAPP\" \"$SNAP\"").unwrap();
         let check = script.find("digest_tree \"$SNAP\"").unwrap();
         let stop = script.find("pgrep -x HORIDriverTool").unwrap();
-        let copy = script.find("ditto \"$SNAP\" \"$APP\"").unwrap();
-        assert!(snapshot < check && check < stop && check < copy, "snapshot, digest check on the snapshot, then stop and copy");
+        let copy = script.find("ditto \"$SNAP\" \"$NEWAPP2\"").unwrap();
+        let rename = script.find("rename($ARGV[0], $ARGV[1])").unwrap();
+        assert!(snapshot < check && check < stop && check < copy && copy < rename, "snapshot, digest check on the snapshot, then stop, prepare and rename");
         assert!(!script.contains("ditto \"$NEWAPP\" \"$APP\""), "the user-writable folder is never copied to the app");
+        assert!(!script.contains("ditto \"$SNAP\" \"$APP\""), "the snapshot is not copied over a possibly raced destination");
         let script_path = base.join("install.sh");
         fs::write(&script_path, &script).unwrap();
         let syntax = std::process::Command::new("/bin/bash").arg("-n").arg(&script_path).output().unwrap();
@@ -1001,7 +1079,7 @@ mod tests {
         // Overwriting the staged tree and the on-disk digest marker must not
         // change the script built from the in-memory validated digest.
         fs::write(base.join("Contents/MacOS/Tool"), b"swapped").unwrap();
-        let script2 = make_install_script_with_digest(&good);
+        let script2 = make_install_script_with_digest(&good, "1.0.2");
         let bad = store::tree_digest(&base).unwrap();
         assert_ne!(bad, good);
         assert!(script2.contains(&good) && !script2.contains(&bad));

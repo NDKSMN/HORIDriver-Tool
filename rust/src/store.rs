@@ -166,8 +166,17 @@ pub fn setup_log() {
             let _ = write_atomic(&file, tail.as_bytes());
         }
         // The log can sit in a shared folder such as ~/Library/Logs: keep it
-        // readable by the user only.
-        let _ = fs::set_permissions(&file, fs::Permissions::from_mode(0o600));
+        // readable by the user only.  Open the file and chmod the fd, never a
+        // path that could be swapped for a symlink after symlink_metadata.
+        if let Ok(f) = OpenOptions::new()
+            .write(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(&file)
+        {
+            if f.metadata().map(|m| m.file_type().is_file()).unwrap_or(false) {
+                let _ = f.set_permissions(fs::Permissions::from_mode(0o600));
+            }
+        }
     }
 }
 
@@ -207,7 +216,7 @@ pub fn log_message(message: &str, source: &str) {
         .create(true)
         .append(true)
         .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(log_file())
     {
         Ok(mut f) => {
@@ -240,7 +249,7 @@ fn read_tail(path: &Path, max_bytes: usize) -> String {
     // O_NOFOLLOW: never block on a FIFO or read a symlink target as the log.
     let mut file = match fs::OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)
     {
         Ok(f) => f,
