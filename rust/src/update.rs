@@ -547,7 +547,7 @@ fi
 PB=/usr/libexec/PlistBuddy
 if [ -n "$EXPECTED_VERSION" ]; then
     GOT_VER="$("$PB" -c "Print :CFBundleShortVersionString" "$SNAP/Contents/Info.plist" 2>/dev/null || true)"
-    GOT_VER="$(printf '%s' "$GOT_VER" | /usr/bin/tr -d '[:space:][:cntrl:]')"
+    GOT_VER="$(printf '%s' "$GOT_VER" | /usr/bin/perl -CSD -pe 's/[\p{{White_Space}}\p{{Cc}}]+//g')"
     GOT_VER="${{GOT_VER#v}}"; GOT_VER="${{GOT_VER#V}}"
     if [ "$GOT_VER" != "$EXPECTED_VERSION" ]; then
         echo "The staged update version does not match the release. Nothing was installed." >&2
@@ -559,7 +559,7 @@ if [ -n "$EXPECTED_VERSION" ]; then
         exit 32
     fi
     KEXT_VERSION="$("$PB" -c "Print :CFBundleShortVersionString" "$SNAP/Contents/Resources/HORIGIPWheel.kext/Contents/Info.plist" 2>/dev/null || true)"
-    KEXT_VERSION="$(printf '%s' "$KEXT_VERSION" | /usr/bin/tr -d '[:space:][:cntrl:]')"
+    KEXT_VERSION="$(printf '%s' "$KEXT_VERSION" | /usr/bin/perl -CSD -pe 's/[\p{{White_Space}}\p{{Cc}}]+//g')"
     KEXT_VERSION="${{KEXT_VERSION#v}}"; KEXT_VERSION="${{KEXT_VERSION#V}}"
     if [ "$KEXT_VERSION" != "$EXPECTED_VERSION" ]; then
         echo "The staged update kext version does not match the release. Nothing was installed." >&2
@@ -983,7 +983,7 @@ mod tests {
         assert!(script.contains(&digest));
         assert!(script.contains("GOT=\"$(digest_tree \"$SNAP\")\""));
         assert!(script.contains("exit 29") && script.contains("exit 30"));
-        assert!(script.contains("tr -d '[:space:][:cntrl:]'"));
+        assert!(script.contains("perl -CSD -pe 's/[\\p{White_Space}\\p{Cc}]+//g'"));
         assert!(script.contains("mktemp -d") && script.contains("! -type f ! -type d"));
         let snapshot = script.find("cp -R \"$NEWAPP\" \"$SNAP\"").unwrap();
         let check = script.find("digest_tree \"$SNAP\"").unwrap();
