@@ -39,14 +39,20 @@ private struct TestSteeringCard: View {
         outputNorm * Double(model.config.rangeDeg) / 2.0
     }
 
-    private var span: Double {
-        let left = Double(model.config.steerCenter) - Double(model.config.steerLeft)
-        let right = Double(model.config.steerRight) - Double(model.config.steerCenter)
-        return max(left, right, 1)
+    private var leftSpan: Double {
+        max(Double(model.config.steerCenter) - Double(model.config.steerLeft), 1)
+    }
+
+    private var rightSpan: Double {
+        max(Double(model.config.steerRight) - Double(model.config.steerCenter), 1)
     }
 
     private var nearCenter: Bool {
-        abs(Double(liveStore.rawSteer) - Double(model.config.steerCenter)) < span * 0.05
+        let raw = Double(liveStore.rawSteer)
+        let center = Double(model.config.steerCenter)
+        // Use the span of the side the wheel is on, not the larger side.
+        let sideSpan = raw < center ? leftSpan : rightSpan
+        return abs(raw - center) < sideSpan * 0.05
     }
 
     var body: some View {

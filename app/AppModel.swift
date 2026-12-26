@@ -430,14 +430,20 @@ final class AppModel: NSObject, ObservableObject {
         }
         let current = client.getConfig() ?? .default
         if let saved = SavedConfigStore.load() {
-            if !current.sameSettings(as: saved) {
-                _ = client.applyConfig(saved)
+            let applied = current.sameSettings(as: saved) || client.applyConfig(saved)
+            if applied {
+                var c = saved
+                if let fresh = client.getConfig() { c.generation = fresh.generation }
+                config = c
+                savedConfig = saved
+                AppLog.log("Loaded saved settings: \(saved.summary)")
+            } else {
+                // Do not claim the saved settings are active when the driver
+                // rejected them: show and log the real driver state.
+                AppLog.log("Could not apply saved settings: \(client.lastError); using driver settings")
+                config = current
+                savedConfig = current
             }
-            var c = saved
-            if let fresh = client.getConfig() { c.generation = fresh.generation }
-            config = c
-            savedConfig = saved
-            AppLog.log("Loaded saved settings: \(saved.summary)")
         } else {
             if SavedConfigStore.fileStamp() != nil {
                 AppLog.log("Saved config file exists but could not be read; using driver settings")
@@ -504,8 +510,11 @@ final class AppModel: NSObject, ObservableObject {
     func updateConfig(_ mutate: (inout HORIConfig) -> Void) {
         var c = config
         mutate(&c)
-        if c == config { return }
         c.generation = config.generation
+        // Every edit must stay inside the ranges the driver accepts, with
+        // only valid remap destinations.
+        c = c.sanitized()
+        if c == config { return }
         config = c
         guard isReady, !demoMode else { return }
         if !client.applyConfig(c) {
@@ -653,8 +662,13 @@ final class AppModel: NSObject, ObservableObject {
 
     func copyLogs() {
         refreshLogs()
+        // Demo mode is a preview only: it must not change the real clipboard.
+        if demoMode { return }
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(logText, forType: .string)
+        guard NSPasteboard.general.setString(logText, forType: .string) else {
+            AppLog.log("Could not copy logs to the clipboard")
+            return
+        }
         AppLog.log("Logs copied to clipboard (\(logText.count) characters)")
         copyFlash = true
         announce("Logs copied")
@@ -743,7 +757,7 @@ final class AppModel: NSObject, ObservableObject {
         """
         [   31.204] started (\(UpdateChecker.currentVersion))
         [   31.318] device: HORI Racing Wheel Overdrive for Xbox Series X (USB 0f0d:0152)
-        [   31.320] interface opened, in=0x4a02(ep 82) out=0x4a01(ep 02) same=0 timer=1
+        [   31.320] interface opened, ep in=82 out=02 same=0 timer=1
         [   31.451] announce received (initSent=0)
         [   31.660] sending GIP startup: power on, LED on, security passed
         [   31.842] emit 20 bytes -> rc=0x0 buf=1

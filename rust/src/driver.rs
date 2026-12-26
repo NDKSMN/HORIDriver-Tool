@@ -327,8 +327,8 @@ if [ -n "$(/usr/bin/find "$SNAP" ! -type f ! -type d -print -quit 2>/dev/null)" 
     echo "The kext files contain links or special files. Nothing was installed." >&2
     exit 17
 fi
-/bin/chmod -R -N "$SNAP" 2>/dev/null || true
-/usr/bin/xattr -cr "$SNAP" 2>/dev/null || true
+/bin/chmod -R -N "$SNAP" || exit 18
+/usr/bin/xattr -cr "$SNAP" || exit 18
 GOT="$(digest_tree "$SNAP")"
 if [ -z "{digest}" ] || [ "$GOT" != "{digest}" ]; then
     echo "The kext files changed after they were checked. Nothing was installed." >&2
@@ -338,14 +338,15 @@ fi
 /bin/cp -R "$SNAP" "$DST" || exit 11
 /usr/sbin/chown -R root:wheel "$DST" || exit 12
 /bin/chmod -R 755 "$DST" || exit 13
-/bin/chmod -R -N "$DST" 2>/dev/null || true
-/usr/bin/xattr -cr "$DST" 2>/dev/null || true
+/bin/chmod -R -N "$DST" || exit 18
+/usr/bin/xattr -cr "$DST" || exit 18
 OUT=$(/usr/bin/kmutil load -z -p "$DST" 2>&1)
 RC=$?
 if [ -n "$OUT" ]; then echo "$OUT"; fi
 if [ $RC -ne 0 ] && ! printf '%s' "$OUT" | /usr/bin/grep -q "requires a reboot"; then
     exit 14
 fi
+echo "kext-ok"
 exit 0
 "#,
         src = shell_quote(source),
@@ -358,12 +359,14 @@ exit 0
     // user-writable temp file can be swapped while the prompt is open.
     let result = crate::update::run_script_as_admin(&script, 300);
     let out = result.1.trim().to_string();
-    if result.0 == 0 {
+    if result.0 == 0 && out.contains("kext-ok") {
         store::app_log(&format!(
             "Installer output: {}",
             if out.is_empty() { "(none)".to_string() } else { out.replace('\n', " | ") }
         ));
         Ok(())
+    } else if result.0 == 0 {
+        Err("installer finished without a completion marker".to_string())
     } else if out.is_empty() {
         Err(format!("installer exited with code {}", result.0))
     } else {

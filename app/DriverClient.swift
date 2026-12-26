@@ -292,8 +292,8 @@ enum DriverInstall {
             echo "The kext files contain links or special files. Nothing was installed." >&2
             exit 17
         fi
-        /bin/chmod -R -N "$SNAP" 2>/dev/null || true
-        /usr/bin/xattr -cr "$SNAP" 2>/dev/null || true
+        /bin/chmod -R -N "$SNAP" || exit 18
+        /usr/bin/xattr -cr "$SNAP" || exit 18
         GOT="$(digest_tree "$SNAP")"
         if [ -z "\(digest)" ] || [ "$GOT" != "\(digest)" ]; then
             echo "The kext files changed after they were checked. Nothing was installed." >&2
@@ -303,14 +303,15 @@ enum DriverInstall {
         /bin/cp -R "$SNAP" "$DST" || exit 11
         /usr/sbin/chown -R root:wheel "$DST" || exit 12
         /bin/chmod -R 755 "$DST" || exit 13
-        /bin/chmod -R -N "$DST" 2>/dev/null || true
-        /usr/bin/xattr -cr "$DST" 2>/dev/null || true
+        /bin/chmod -R -N "$DST" || exit 18
+        /usr/bin/xattr -cr "$DST" || exit 18
         OUT=$(/usr/bin/kmutil load -z -p "$DST" 2>&1)
         RC=$?
         if [ -n "$OUT" ]; then echo "$OUT"; fi
         if [ $RC -ne 0 ] && ! printf '%s' "$OUT" | /usr/bin/grep -q "requires a reboot"; then
             exit 14
         fi
+        echo "kext-ok"
         exit 0
         """
         // Same 300 s timeout as the update installer: an ignored password
@@ -319,10 +320,11 @@ enum DriverInstall {
         // user-writable temp file can be swapped while the prompt is open.
         let result = UpdateChecker.runScriptAsAdmin(script, timeout: 300)
         let out = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
-        if result.status == 0 {
+        if result.status == 0 && out.contains("kext-ok") {
             AppLog.log("Installer output: \(out.isEmpty ? "(none)" : out.replacingOccurrences(of: "\n", with: " | "))")
             return nil
         }
+        if result.status == 0 { return "installer finished without a completion marker" }
         if out.isEmpty { return result.status == -1 ? "installer timed out after 300 seconds" : "installer exited with code \(result.status)" }
         return out
     }

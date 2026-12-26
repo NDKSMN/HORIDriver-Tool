@@ -19,6 +19,7 @@ struct LogsView: View {
     @State private var autoScrolling = false
     @State private var viewportHeight: CGFloat = 0
     @State private var lastSeenText: String?
+    @FocusState private var logFocused: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -67,6 +68,9 @@ struct LogsView: View {
                         )
                 }
                 .coordinateSpace(name: "logScroll")
+                .focusable()
+                .focused($logFocused)
+                .accessibilityLabel("Driver and app log")
                 .background(
                     GeometryReader { geo in
                         Color.clear
@@ -87,6 +91,8 @@ struct LogsView: View {
                 .overlay(alignment: .bottomTrailing) {
                     if !followTail {
                         Button {
+                            // Move focus to the log before this button is hidden.
+                            logFocused = true
                             followTail = true
                             autoScrolling = true
                             proxy.scrollTo("logBottom", anchor: .bottom)
@@ -101,12 +107,18 @@ struct LogsView: View {
                     }
                 }
                 .onPreferenceChange(LogBottomPreferenceKey.self) { value in
-                    guard viewportHeight > 0 else { return }
-                    if value.text != lastSeenText {
+                    let textChanged = value.text != lastSeenText
+                    if textChanged { lastSeenText = value.text }
+                    guard viewportHeight > 0 else {
+                        // The first callback can arrive before the geometry
+                        // reports a height.  Keep lastSeenText updated so the
+                        // first scroll is not mistaken for new log text.
+                        return
+                    }
+                    if textChanged {
                         // New log text arrived.  Auto-scroll only when the user
                         // was following the tail (at/near the bottom); never
                         // yank a scrolled-up reader back down.
-                        lastSeenText = value.text
                         if followTail {
                             autoScrolling = true
                             DispatchQueue.main.async {
@@ -129,7 +141,20 @@ struct LogsView: View {
                         }
                     }
                 }
+                .onChange(of: viewportHeight) { _, height in
+                    // A resize can reflow the log taller or shorter.  Keep a
+                    // follower pinned to the bottom, matching the web UI.
+                    guard height > 0, followTail else { return }
+                    autoScrolling = true
+                    DispatchQueue.main.async {
+                        proxy.scrollTo("logBottom", anchor: .bottom)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                            autoScrolling = false
+                        }
+                    }
+                }
                 .onAppear {
+                    lastSeenText = model.logText
                     followTail = true
                     model.refreshLogs()
                 }

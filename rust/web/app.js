@@ -647,9 +647,10 @@ function updateLive() {
     const center = num(cfg.steerCenter), leftLock = num(cfg.steerLeft), rightLock = num(cfg.steerRight);
     const leftSpan = Math.max(center - leftLock, 1);
     const rightSpan = Math.max(rightLock - center, 1);
-    const span = Math.max(leftSpan, rightSpan, 1);
     const restDist = Math.abs(rawSteer - center);
-    const near = restDist < span * 0.05;
+    // Use the span of the side the wheel is on, not the larger side.
+    const nearSpan = rawSteer < center ? leftSpan : rightSpan;
+    const near = restDist < nearSpan * 0.05;
     const hasData = !!l.recent;
     const drifting = hasData && near && Math.abs(num(l.outLX)) > 400;
     const resting = hasData && near && !drifting;
@@ -744,7 +745,13 @@ function scrollLogBottom() {
 }
 function toggleJump() {
   const b = document.getElementById('jumpLatest');
-  if (b) b.hidden = followTail;
+  if (!b) return;
+  if (followTail && document.activeElement === b) {
+    // Hand focus back to the log before the focused button is hidden.
+    const box = document.getElementById('logBox');
+    if (box) box.focus({ preventScroll: true });
+  }
+  b.hidden = followTail;
 }
 // A log that now fits on screen cannot be scrolled up: turn follow-tail back
 // on and hide "Jump to latest" (replacing the text fires no scroll event).
@@ -993,6 +1000,10 @@ function onDragEnd() {
     // Do not force a full rebuild here: it would reset the scroll position.
     applyPush(p, false);
   }
+  // A buffered push may have advanced the epoch while the slider skipped its
+  // thumb update during the drag: re-sync the controls now the drag is over.
+  syncConfigUi(true);
+  updateLive();
 }
 
 document.addEventListener('pointerdown', function (e) {
@@ -1105,7 +1116,14 @@ document.addEventListener('click', function (e) {
     case 'setRightLock': send({ cmd: 'setRightLock' }); break;
     case 'refreshLogs': send({ cmd: 'refreshLogs' }); break;
     case 'clearLog': send({ cmd: 'clearDriverLog' }); break;
-    case 'jumpLatest': followTail = true; toggleJump(); scrollLogBottom(); break;
+    case 'jumpLatest': {
+      followTail = true;
+      const box = document.getElementById('logBox');
+      if (box) box.focus({ preventScroll: true });
+      toggleJump();
+      scrollLogBottom();
+      break;
+    }
     case 'installDriver': send({ cmd: 'installDriver' }); break;
     case 'checkAgain': send({ cmd: 'checkAgain' }); break;
     case 'continueBtn': send({ cmd: 'continue' }); break;
@@ -1166,3 +1184,17 @@ window.addEventListener('resize', function () {
     else maybeFollowShortLog();
   }
 });
+
+// Tell Rust the page is loaded so it resends the full log snapshot, and make
+// sure the next push rebuilds the whole view even if an earlier push ran
+// before the page was ready.
+function notifyUiReady() {
+  lastShell = '';
+  lastFlags = '';
+  send({ cmd: 'uiReady' });
+}
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', notifyUiReady);
+} else {
+  notifyUiReady();
+}

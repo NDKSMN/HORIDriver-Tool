@@ -118,7 +118,7 @@ pub fn demo_driver_log(version: &str) -> String {
     format!(
         "[   31.204] started ({version})\n\
 [   31.318] device: HORI Racing Wheel Overdrive for Xbox Series X (USB 0f0d:0152)\n\
-[   31.320] interface opened, in=0x4a02(ep 82) out=0x4a01(ep 02) same=0 timer=1\n\
+[   31.320] interface opened, ep in=82 out=02 same=0 timer=1\n\
 [   31.451] announce received (initSent=0)\n\
 [   31.660] sending GIP startup: power on, LED on, security passed\n\
 [   31.842] emit 20 bytes -> rc=0x0 buf=1\n\

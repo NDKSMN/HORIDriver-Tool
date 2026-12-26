@@ -40,6 +40,13 @@ struct UpdateState: Codable {
     var lastAttemptAt: Date?
 }
 
+/// Digest and version validated in memory while staging.  The install script
+/// must use these values, never the user-writable staging files.
+struct StagedUpdate: Equatable {
+    let version: String
+    let digest: String
+}
+
 enum UpdateChecker {
     static let appName = "HORIDriver Tool.app"
     static let installedAppPath = "/Applications/HORIDriver Tool.app"
@@ -146,16 +153,34 @@ enum UpdateChecker {
         return (try? decoder.decode(UpdateState.self, from: data)) ?? UpdateState()
     }
 
-    static func saveState(_ state: UpdateState) {
+    private static let saveErrorLock = NSLock()
+    private static var lastSaveErrorLog: Date?
+
+    /// Returns false when the state could not be saved.  The worker must then
+    /// stop before network or install work, or it would repeat every 2 seconds.
+    @discardableResult
+    static func saveState(_ state: UpdateState) -> Bool {
         do {
             try FileManager.default.createDirectory(at: supportDir, withIntermediateDirectories: true)
             let enc = JSONEncoder()
             enc.outputFormatting = [.prettyPrinted, .sortedKeys]
             enc.dateEncodingStrategy = .iso8601
             let data = try enc.encode(state)
-            try data.write(to: stateURL, options: .atomic)
+            guard AppLog.writeOwnerOnly(data, to: stateURL) else {
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(EIO),
+                              userInfo: [NSLocalizedDescriptionKey: "could not replace update state file"])
+            }
+            return true
         } catch {
-            AppLog.log("Could not save update state: \(error.localizedDescription)", source: "agent")
+            saveErrorLock.lock()
+            let now = Date()
+            let shouldLog = lastSaveErrorLog.map { now.timeIntervalSince($0) > 60 } ?? true
+            if shouldLog { lastSaveErrorLog = now }
+            saveErrorLock.unlock()
+            if shouldLog {
+                AppLog.log("Could not save update state: \(error.localizedDescription)", source: "agent")
+            }
+            return false
         }
     }
 
@@ -254,8 +279,24 @@ enum UpdateChecker {
 
     // MARK: Download + staging
 
+    private static let stagedLock = NSLock()
+    private static var lastValidatedStaged: StagedUpdate?
+
     static func clearStaging() {
+        stagedLock.lock()
+        lastValidatedStaged = nil
+        stagedLock.unlock()
         try? FileManager.default.removeItem(at: stagingDir)
+    }
+
+    /// Return and clear the digest/version validated by the last successful
+    /// downloadAndStage call.  Disk staging files are only a completeness marker.
+    static func takeValidatedStagedUpdate() -> StagedUpdate? {
+        stagedLock.lock()
+        defer { stagedLock.unlock() }
+        let update = lastValidatedStaged
+        lastValidatedStaged = nil
+        return update
     }
 
     /// Download the release zip and unpack the app into the staging folder.
@@ -423,15 +464,16 @@ enum UpdateChecker {
         guard let digest = treeDigest(stagedAppURL.path) else {
             return "could not hash the staged update"
         }
-        do {
-            try digest.write(to: stagedDigestURL, atomically: true, encoding: .utf8)
-        } catch {
-            return "could not record the staged update digest: \(error.localizedDescription)"
+        // Hold the validated values in memory for the install step.  Never
+        // trust the user-writable digest file as install authorization.
+        stagedLock.lock()
+        lastValidatedStaged = StagedUpdate(version: stagedVersion, digest: digest)
+        stagedLock.unlock()
+        guard AppLog.writeOwnerOnly(Data(digest.utf8), to: stagedDigestURL) else {
+            return "could not record the staged update digest"
         }
-        do {
-            try stagedVersion.write(to: stagedVersionURL, atomically: true, encoding: .utf8)
-        } catch {
-            return "could not record the staged update version: \(error.localizedDescription)"
+        guard AppLog.writeOwnerOnly(Data(stagedVersion.utf8), to: stagedVersionURL) else {
+            return "could not record the staged update version"
         }
         try? FileManager.default.removeItem(at: zipURL)
         succeeded = true
@@ -542,12 +584,14 @@ enum UpdateChecker {
         return text
     }
 
-    static func makeInstallScript() -> String {
+    /// Build the root install script.  Production passes the in-memory digest
+    /// from the validated download; the default keeps the script testable.
+    static func makeInstallScript(digest expectedDigest: String? = nil) -> String {
         let newApp = stagedAppURL.path
         let dstApp = installedAppPath
-        // The digest saved at staging time, re-checked as root before anything
-        // is stopped or copied.
-        let digest = stagedDigest() ?? ""
+        // The digest validated at staging time, re-checked as root before
+        // anything is stopped or copied.
+        let digest = expectedDigest ?? stagedDigest() ?? ""
         return """
         #!/bin/bash
         set -u
@@ -579,8 +623,8 @@ enum UpdateChecker {
         fi
         # Strip ACLs and extended attributes from the downloaded files before
         # they reach /Applications or /Library/Extensions.
-        /bin/chmod -R -N "$SNAP" 2>/dev/null || true
-        /usr/bin/xattr -cr "$SNAP" 2>/dev/null || true
+        /bin/chmod -R -N "$SNAP" || exit 31
+        /usr/bin/xattr -cr "$SNAP" || exit 31
         # Stop the window app so the bundle can be replaced.  Keep the
         # background agent (--background-agent) alive: it shows the message.
         for pid in $(/usr/bin/pgrep -x HORIDriverTool 2>/dev/null); do
@@ -595,15 +639,15 @@ enum UpdateChecker {
         /usr/bin/ditto "$SNAP" "$APP" || exit 22
         /usr/sbin/chown -R root:wheel "$APP" || exit 23
         /bin/chmod -R 755 "$APP" || exit 24
-        /bin/chmod -R -N "$APP" 2>/dev/null || true
-        /usr/bin/xattr -cr "$APP" 2>/dev/null || true
+        /bin/chmod -R -N "$APP" || exit 31
+        /usr/bin/xattr -cr "$APP" || exit 31
         if [ -d "$KEXT" ]; then
             /bin/rm -rf /Library/Extensions/HORIGIPWheel.kext || exit 25
             /bin/cp -R "$KEXT" /Library/Extensions/HORIGIPWheel.kext || exit 26
             /usr/sbin/chown -R root:wheel /Library/Extensions/HORIGIPWheel.kext || exit 27
             /bin/chmod -R 755 /Library/Extensions/HORIGIPWheel.kext || exit 28
-            /bin/chmod -R -N /Library/Extensions/HORIGIPWheel.kext 2>/dev/null || true
-            /usr/bin/xattr -cr /Library/Extensions/HORIGIPWheel.kext 2>/dev/null || true
+            /bin/chmod -R -N /Library/Extensions/HORIGIPWheel.kext || exit 31
+            /usr/bin/xattr -cr /Library/Extensions/HORIGIPWheel.kext || exit 31
             /usr/bin/kmutil load -z -p /Library/Extensions/HORIGIPWheel.kext 2>&1 || true
         fi
         /bin/rm -rf \(shellQuote(stagingDir.path)) 2>/dev/null || true
@@ -661,22 +705,21 @@ enum UpdateChecker {
     /// could swap while the admin prompt is open.
     static func runScriptAsAdmin(_ script: String, timeout: TimeInterval) -> (status: Int32, output: String) {
         let encoded = Data(script.utf8).base64EncodedString()
-        let shellCommand = "printf %s \(encoded) | /usr/bin/base64 -D | /bin/bash 2>&1"
+        let shellCommand = "set -o pipefail; printf %s \(encoded) | /usr/bin/base64 -D | /bin/bash 2>&1"
         let appleScript = "do shell script \(appleScriptLiteral(shellCommand)) with administrator privileges"
         return runAppleScriptProcess(appleScript, timeout: timeout)
     }
 
     /// Install the staged app + kext through one admin prompt.  Returns true
     /// only when the script finished and printed "install-ok".  The prompt is
-    /// given up to 5 minutes; after that the worker keeps running.
-    static func installStaged() -> Bool {
-        // The digest recorded when the update was staged is required; without
-        // it the root script would abort, so fail before any prompt.
-        guard stagedDigest() != nil else {
+    /// given up to 5 minutes; after that the worker keeps running.  `digest`
+    /// must come from the validated download, not from the staging folder.
+    static func installStaged(digest: String) -> Bool {
+        guard digest.count == 64, digest.allSatisfy({ $0.isHexDigit }) else {
             AppLog.log("Staged update digest is missing; download the update again", source: "agent")
             return false
         }
-        let result = runScriptAsAdmin(makeInstallScript(), timeout: 300)
+        let result = runScriptAsAdmin(makeInstallScript(digest: digest), timeout: 300)
         let out = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
         AppLog.log("Update install output (status \(result.status)): \(out.isEmpty ? "(none)" : out)", source: "agent")
         return result.status == 0 && out.contains("install-ok")
@@ -703,9 +746,10 @@ enum UpdateAgent {
         var state = UpdateChecker.loadState()
         let now = Date()
 
+        let stagingExists = FileManager.default.fileExists(atPath: UpdateChecker.stagingDir.path)
         // Drop a staged update only when it is obsolete: older than the running
         // app, already installed (pending restart), or already active for both
-        // app and kext.  A staged kext-only update (same app version) is kept.
+        // app and kext.  Incomplete staging is cleared too.
         if let staged = UpdateChecker.stagedVersion() {
             let installedKext = DriverInstall.installedVersion()
             let appAtOrAbove = UpdateChecker.compareVersions(UpdateChecker.currentVersion, staged) >= 0
@@ -718,6 +762,10 @@ enum UpdateAgent {
                 state.stagedVersion = nil
                 UpdateChecker.saveState(state)
             }
+        } else if stagingExists {
+            UpdateChecker.clearStaging()
+            state.stagedVersion = nil
+            UpdateChecker.saveState(state)
         }
 
         // 4-hour release check.  A staged copy is never trusted on its own: if
@@ -730,15 +778,13 @@ enum UpdateAgent {
             return
         }
         state.lastCheck = now
-        UpdateChecker.saveState(state)
+        guard UpdateChecker.saveState(state) else { return }
 
         guard let release = UpdateChecker.fetchLatestRelease() else {
             AppLog.log("Update check: could not read the release feed; retrying in 15 minutes", source: "agent")
             // Try again sooner than 4 hours when the network or GitHub is down.
-            if hadStaged {
-                UpdateChecker.clearStaging()
-                state.stagedVersion = nil
-            }
+            UpdateChecker.clearStaging()
+            state.stagedVersion = nil
             state.lastCheck = now.addingTimeInterval(15 * 60 - UpdateConfig.checkInterval)
             UpdateChecker.saveState(state)
             return
@@ -750,7 +796,7 @@ enum UpdateAgent {
         AppLog.log("Update check: app \(UpdateChecker.currentVersion), kext \(installedKext ?? "not installed"), latest \(release.version)", source: "agent")
 
         guard appNeeds || kextNeeds else {
-            if hadStaged || UpdateChecker.stagedVersion() != nil {
+            if FileManager.default.fileExists(atPath: UpdateChecker.stagingDir.path) {
                 UpdateChecker.clearStaging()
                 state.stagedVersion = nil
                 UpdateChecker.saveState(state)
@@ -759,6 +805,9 @@ enum UpdateAgent {
         }
         if state.installedVersion == release.version && !kextNeeds {
             AppLog.log("Update \(release.version) is installed and waits for a restart", source: "agent")
+            UpdateChecker.clearStaging()
+            state.stagedVersion = nil
+            UpdateChecker.saveState(state)
             return
         }
 
@@ -768,37 +817,45 @@ enum UpdateAgent {
         UpdateChecker.saveState(state)
         if let error = UpdateChecker.downloadAndStage(release, allowSameAsCurrent: UpdateChecker.compareVersions(release.version, UpdateChecker.currentVersion) == 0) {
             AppLog.log("Update \(release.version) download failed: \(error)", source: "agent")
+            state.lastCheck = now.addingTimeInterval(15 * 60 - UpdateConfig.checkInterval)
+            UpdateChecker.saveState(state)
             return
         }
-        let staged = UpdateChecker.stagedVersion()
-        state.stagedVersion = staged
+        guard let ready = UpdateChecker.takeValidatedStagedUpdate() else {
+            AppLog.log("Staged update had no validated digest in memory; download the update again", source: "agent")
+            UpdateChecker.clearStaging()
+            state.stagedVersion = nil
+            state.lastCheck = now.addingTimeInterval(15 * 60 - UpdateConfig.checkInterval)
+            UpdateChecker.saveState(state)
+            return
+        }
+        state.stagedVersion = ready.version
         UpdateChecker.saveState(state)
-        guard let ready = staged else { return }
         _ = install(staged: ready, state: &state)
     }
 
     /// Install the staged update, save the pending-restart state and post the
     /// restart notification.  Returns true when the install succeeded.
-    private static func install(staged: String, state: inout UpdateState) -> Bool {
-        if UpdateChecker.installStaged() {
+    private static func install(staged: StagedUpdate, state: inout UpdateState) -> Bool {
+        if UpdateChecker.installStaged(digest: staged.digest) {
             // The install script also removes staging; do it here too so a
             // failed cleanup can never leave a staged copy behind.
             UpdateChecker.clearStaging()
-            state.installedVersion = staged
+            state.installedVersion = staged.version
             state.stagedVersion = nil
             state.lastAttemptVersion = nil
             state.lastAttemptAt = nil
             UpdateChecker.saveState(state)
-            AppLog.log("Update \(staged) installed; restart pending", source: "agent")
-            UpdateNotifier.notifyUpdateInstalled(version: staged)
+            AppLog.log("Update \(staged.version) installed; restart pending", source: "agent")
+            UpdateNotifier.notifyUpdateInstalled(version: staged.version)
             return true
         }
         UpdateChecker.clearStaging()
         state.stagedVersion = nil
-        state.lastAttemptVersion = staged
+        state.lastAttemptVersion = staged.version
         state.lastAttemptAt = Date()
         UpdateChecker.saveState(state)
-        AppLog.log("Update \(staged) was not installed (cancelled or failed); retrying on the next check", source: "agent")
+        AppLog.log("Update \(staged.version) was not installed (cancelled or failed); retrying on the next check", source: "agent")
         return false
     }
 }
