@@ -24,9 +24,15 @@ sudo bash ../setup_helper.sh
 The helper files go to a root-owned folder that other users cannot write:
 `/Library/Application Support/HORIGIPWheel/`, and the LaunchDaemon plist goes to
 `/Library/LaunchDaemons/com.local.horigipwheel.plist`. The script stops with an
-error if `wheel_config` is missing, or if the helper folder or the plist is not
-root-owned. It only writes to a real root-owned helper folder, never through a
-symbolic link. If an older install put files in `/usr/local/libexec`, the script
+error if `wheel_config` is missing or is not a Mach-O binary, if the source
+helper or plist is a link or special file, or if the helper folder is not a real
+root-owned helper folder. Before it stops the old service or changes anything,
+it snapshots the helper files and plist into a root-only temporary folder,
+verifies their SHA-256 digests, rejects links and special files, copies and
+verifies any non-system libraries, and strips ACLs and extended attributes from
+the staged copy, installed folder and plist. It installs the plist root-owned,
+then stops with an error if `launchctl bootstrap` fails or the service is not
+running. If an older install put files in `/usr/local/libexec`, the script
 removes those copies and restarts the service.
 
 If `wheel_config` links a non-system library (for example Homebrew `libusb`
