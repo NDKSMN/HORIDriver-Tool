@@ -181,7 +181,7 @@ Run those as root, then restart.
 
 ### Boot helper (recommended)
 
-The app installs only the kext. If the wheel is not detected after a restart or a re-plug, install the boot helper (`sudo bash driver/setup_helper.sh`). It keeps the wheel in USB configuration 1 (macOS needs that to publish the interface the driver matches) and reloads the driver if it is not loaded. It installs its files to `/Library/Application Support/HORIGIPWheel/` (owned by root). Build the helper binary first (`driver/helper/wheel_config`, needs `libusb`; see [`driver/helper/README.md`](driver/helper/README.md)): `setup_helper.sh` stops with an error if the binary is missing. The script installs a LaunchDaemon (`/Library/LaunchDaemons/com.local.horigipwheel.plist`), and copies any non-system library that `wheel_config` links (for example Homebrew `libusb`) into the same root-owned folder, so the helper never loads a user-writable library as root. If you installed an older copy of the helper (from `/usr/local/libexec`), build `wheel_config` and run `sudo bash driver/setup_helper.sh` again: it stops the old service, removes the old files and installs the fixed copy.
+The app installs only the kext. If the wheel is not detected after a restart or a re-plug, install the boot helper (`sudo bash driver/setup_helper.sh`). It keeps the wheel in USB configuration 1 (macOS needs that to publish the interface the driver matches) and reloads the driver if it is not loaded. Build the helper binary first (`driver/helper/wheel_config`, needs `libusb`; see [`driver/helper/README.md`](driver/helper/README.md)): `setup_helper.sh` stops with an error if the binary is missing or is not a Mach-O binary. Before it changes anything, the script snapshots the helper files and plist into a root-only temporary folder, verifies their SHA-256 digests, rejects links and special files, validates the staged copy, and strips ACLs and extended attributes. It copies any non-system library that `wheel_config` links (for example Homebrew `libusb`) into the same root-owned folder and verifies the copy, so the helper never loads a user-writable library as root. The helper files go to `/Library/Application Support/HORIGIPWheel/` (owned by root) and the LaunchDaemon plist goes to `/Library/LaunchDaemons/com.local.horigipwheel.plist`. The script stops the old service only after validation passes, and exits with an error if `launchctl bootstrap` fails or the service is not running. If you installed an older copy of the helper (from `/usr/local/libexec`), build `wheel_config` and run `sudo bash driver/setup_helper.sh` again: it stops the old service, removes the old files and installs the fixed copy.
 
 ---
 
@@ -232,7 +232,7 @@ Every physical control has a menu: **“acts as”** any of the 17 logical contr
 ### 4 · Logs
 
 - Shows the **driver log** (in-kernel ring buffer: start, handshake, config save, errors, recovery) and the **app log**.
-- **Copy Logs** in the top-right corner copies everything to the clipboard for bug reports.
+- **Copy Logs** in the top-right corner copies everything to the clipboard for bug reports. In `--demo` mode it does not change the clipboard.
 - The same app log is saved at `~/Library/Logs/HORIDriverTool.log`.
 - **Refresh** reloads; **Clear driver log** resets the driver ring buffer.
 - New log lines auto-scroll only while you are at the bottom. If you scroll up to read, the view stays put and a **Jump to latest** button appears.
@@ -259,13 +259,13 @@ The **background worker** (`HORIDriverTool --background-agent`, started by the L
    - it contains `HORIDriver Tool.app` with a version equal to the release tag,
    - the bundled `HORIGIPWheel.kext` has the same version as the release, and
    - the zip is built for the same edition (`HORIEdition` in its `Info.plist`); a zip for the other edition is rejected.
-   It also records a SHA-256 digest of the staged app. Before the install script stops the app or copies anything, it runs as root again and compares the digest: if the staged files changed after the check, it prints "The staged update changed after it was checked. Nothing was installed." and exits without installing.
+   It holds the validated SHA-256 digest and version in memory and builds the root install command with that digest and version embedded. The root script first copies the staged bundle into a root-owned temporary folder and verifies its digest, app version, edition and kext version there; it refuses links and special files and strips ACLs and extended attributes. Only then does it stop the app, replace it using an atomic rename, and install the kext. If the staged files changed after the check, it prints "The staged update changed after it was checked. Nothing was installed." and exits without installing. The user-writable staging digest file is never used to authorize an install.
 4. The worker then **installs the new app to `/Applications` and the new kext to `/Library/Extensions`** through one macOS administrator password prompt.
 5. On success it posts a normal macOS notification (no popup or dialog): title **Update installed**, body “HORIDriver Tool `<version>` is installed. Restart your Mac to use it.”, with **Restart Now** and **Do it later** under **Options** (shown when you hover over the notification).
    - **Restart Now** restarts the Mac after one more password prompt.
    - **Do it later** (or closing the notification) keeps the update installed; it becomes active after your next restart.
    - The first time the worker posts a restart notice, macOS asks for permission to send notifications. Allow it so restart notices can appear. If notifications are off, the update stays installed and becomes active after your next restart.
-6. If the download fails, or you cancel the admin prompt, the temporary update files are removed and the next 4-hour check tries again. If GitHub cannot be reached, the worker retries after 15 minutes.
+6. If a download or staging step fails, or GitHub cannot be reached, the temporary update files are removed and the worker retries after 15 minutes. If you cancel the admin prompt, the temporary update files are removed and the next 4-hour check tries again.
 
 No "Update now?" question is asked first — the worker downloads and installs by itself, pauses only for the macOS administrator password, and then posts the restart notification. Update state lives in `~/Library/Application Support/HORIDriverTool/update_state.json`. The check can be tested from the terminal:
 
@@ -330,7 +330,7 @@ flowchart LR
 
 - Native SwiftUI app built with `swiftc` only (no Xcode project). The Rust edition (`rust/`) shows the same UI written in HTML, CSS and JavaScript inside a WKWebView window.
 - Talks to the driver with `IOServiceOpen` + `IOConnectCallStructMethod`; blobs are encoded/decoded byte-by-byte so C padding cannot break it.
-- Hidden `--demo` flag runs the UI with simulated input for screenshots and UI tests; `--skip-setup` skips the setup screens (with or without `--demo`); `--tab remap|sensitivity|test|logs` opens on a tab; `--check-updates` and `--stage-update` test the update feed; `--apply-config` applies the saved settings once and exits; `--background-agent` runs the silent login worker; `--help` and `--version` print usage or the version. Two test hooks move the state and the update feed: `HORIDRIVER_SUPPORT_DIR` puts config, logs, update state and staging in that folder, and `HORIDRIVER_UPDATE_FEED` sets the release feed URL (HTTPS or `file://`). Both work in the release build.
+- Hidden `--demo` flag runs the UI with simulated input for screenshots and UI tests; `--skip-setup` skips the setup screens (with or without `--demo`); `--tab remap|sensitivity|test|logs` opens on a tab; `--check-updates` and `--stage-update` test the update feed; `--apply-config` applies the saved settings once and exits (`0` on success, `1` when the driver is unavailable, no saved settings exist, or the apply fails); `--background-agent` runs the silent login worker; `--help` and `--version` print usage or the version. `--demo` cannot be combined with a CLI mode, and only one CLI mode can be used at a time; either conflict exits `2`. Two test hooks move the state and the update feed: `HORIDRIVER_SUPPORT_DIR` puts config, logs, update state and staging in that folder, and `HORIDRIVER_UPDATE_FEED` sets the release feed URL (HTTPS or a local `file://` URL; remote hosts are rejected). Both work in the release build. `HORIDRIVER_SUPPORT_DIR` moves only files, not the live driver: `--apply-config` and `--background-agent` still talk to the installed driver.
 - Config, info and state blobs are validated in both directions: invalid remaps, ranges, sensitivity, deadzone and calibration values are clamped or reset to safe defaults.
 - Heavy work (kext inspection with `kmutil`, installs, downloads) runs off the main thread. Log writes are atomic appends, so the app and the worker never overwrite each other.
 
@@ -341,7 +341,7 @@ flowchart LR
 | `/Library/Extensions/HORIGIPWheel.kext` | Installed driver (same version as the app) |
 | `~/Library/Application Support/HORIDriverTool/config.json` | Saved remap / steering config |
 | `~/Library/Application Support/HORIDriverTool/update_state.json` | Last update check, installed-pending-restart state |
-| `~/Library/Application Support/HORIDriverTool/Update/` | Downloaded update, waiting to install |
+| `~/Library/Application Support/HORIDriverTool/Update/` | Temporary update staging; removed after install, cancellation or failure. A staged copy is never installed without a fresh release check |
 | `~/Library/Logs/HORIDriverTool.log` | App + worker log |
 | `~/Library/LaunchAgents/com.local.horidrivertool.agent.plist` | Runs the background worker at login |
 | `/Library/Application Support/HORIGIPWheel/` | Optional boot helper and any non-system libraries it needs |
