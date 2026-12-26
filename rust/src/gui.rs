@@ -945,7 +945,7 @@ pub fn run_gui() -> wry::Result<()> {
     // Register the notification delegate and actions at launch so a click
     // that macOS delivers to the open app window still reaches the handler.
     // Demo mode is a preview only: it must not register for notifications or
-    // handle a Restart Now action.
+    // handle a Reboot Now action.
     if !demo && objc2_foundation::NSBundle::mainBundle().bundleIdentifier().is_some() {
         crate::notify::setup();
     }

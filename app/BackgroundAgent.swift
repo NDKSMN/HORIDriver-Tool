@@ -69,7 +69,7 @@ enum BackgroundAgent {
             // kext in the background, installs it and posts a restart notice.
             UpdateAgent.tickIfDue()
             // Run the main run loop instead of sleeping so macOS can deliver
-            // notification action clicks (Restart Now / Do it later) to the
+            // notification action clicks (Reboot Now / dismiss) to the
             // UNUserNotificationCenter delegate.
             RunLoop.current.run(until: Date().addingTimeInterval(2.0))
         }

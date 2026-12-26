@@ -137,9 +137,8 @@ for identifier in [
     "HORIDRIVER_RESTART_NOW",
     "HORIDRIVER_DO_IT_LATER",
     "Update installed",
-    "Restart Now",
-    "Do it later",
-    "Restart your Mac to use it.",
+    "Reboot Now",
+    "Reboot now, or close this notice to do it later.",
 ]:
     for edition, text in notifier_files.items():
         if identifier not in text:
@@ -154,6 +153,12 @@ for rel in [
     for banned in ["display dialog", "runAppleScriptDialog", "run_apple_script_dialog"]:
         if banned in text:
             fail(f"{rel}: old update dialog code is still present ({banned!r})")
+# The notification must keep one action so macOS shows it directly on the
+# banner instead of hiding two actions under the hover-only "Options" menu.
+if "actions: [restart, later]" in notifier_files["SwiftUI notifier"]:
+    fail("app/UpdateNotifier.swift: extra action would hide Reboot Now under Options")
+if "from_slice(&[&*restart, &*later])" in notifier_files["Rust notifier"]:
+    fail("rust/src/notify.rs: extra action would hide Reboot Now under Options")
 
 # Both the background worker and the app window register the notification
 # delegate/categories, so an action click reaches the handler in either process.

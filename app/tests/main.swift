@@ -581,18 +581,20 @@ test("private script writer is exclusive and owner-only") {
     expect((try? String(contentsOfFile: targetURL.path, encoding: .utf8)) == "keep", "symlink target untouched")
 }
 
-test("update notification offers Restart Now and Do it later and only Restart Now restarts") {
+test("update notification has one visible Reboot Now button and closing means later") {
     expect(UpdateNotifier.categoryID == "HORIDRIVER_UPDATE_RESTART", "category id matches Rust")
     expect(UpdateNotifier.restartActionID == "HORIDRIVER_RESTART_NOW", "restart action id")
-    expect(UpdateNotifier.doItLaterActionID == "HORIDRIVER_DO_IT_LATER", "later action id")
-    expect(UpdateNotifier.restartTitle == "Restart Now" && UpdateNotifier.doItLaterTitle == "Do it later", "action button titles")
-    expect(UpdateNotifier.restartChoice(for: UpdateNotifier.restartActionID) == .restartNow, "Restart Now action")
-    expect(UpdateNotifier.restartChoice(for: UpdateNotifier.doItLaterActionID) == .doItLater, "Do it later action")
+    expect(UpdateNotifier.doItLaterActionID == "HORIDRIVER_DO_IT_LATER", "legacy later action id")
+    expect(UpdateNotifier.restartTitle == "Reboot Now", "button title")
+    let categories = UpdateNotifier.makeCategory()
+    expect(categories.actions.map(\.title) == ["Reboot Now"], "category has one visible action button")
+    expect(UpdateNotifier.restartChoice(for: UpdateNotifier.restartActionID) == .restartNow, "Reboot Now action")
+    expect(UpdateNotifier.restartChoice(for: UpdateNotifier.doItLaterActionID) == .doItLater, "legacy Do it later action still maps safely")
     expect(UpdateNotifier.restartChoice(for: UNNotificationDefaultActionIdentifier) == .opened, "opening the notification never restarts")
     expect(UpdateNotifier.restartChoice(for: UNNotificationDismissActionIdentifier) == .dismissed, "closing the notification never restarts")
     expect(UpdateNotifier.restartChoice(for: "something-else") == .unknown, "an unknown action never restarts")
     expect(UpdateNotifier.title == "Update installed", "notification title")
-    expect(UpdateNotifier.body(version: "1.2.3") == "HORIDriver Tool 1.2.3 is installed. Restart your Mac to use it.", "notification body")
+    expect(UpdateNotifier.body(version: "1.2.3") == "HORIDriver Tool 1.2.3 is installed. Reboot now, or close this notice to do it later.", "notification body")
 }
 
 test("shell and AppleScript quoting round-trip") {

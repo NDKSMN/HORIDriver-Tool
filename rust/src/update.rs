@@ -492,7 +492,7 @@ pub fn staged_digest() -> Option<String> {
 
 /// Script that replaces the installed app + kext from the staging folder.
 /// It does NOT restart the Mac: the agent posts a notification after this
-/// succeeds and restarts only if the user clicks "Restart Now" in it.
+/// succeeds and restarts only if the user clicks "Reboot Now" in it.
 /// Run as root through osascript.
 /// Build the root install script with the digest validated in memory.  The
 /// user-writable staging digest file is never read for install authorization.

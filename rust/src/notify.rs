@@ -1,6 +1,8 @@
-//! Native macOS notification for "update installed, restart needed".
-//! Same category, titles, body and actions as app/UpdateNotifier.swift.
-//! Replaces the old blocking popup.
+//! Native macOS notification for "update installed, reboot needed".
+//! Same category, titles, body and action as app/UpdateNotifier.swift.
+//! One action shows as a visible "Reboot Now" button on the notification
+//! (macOS hides two or more actions under "Options"); closing the notice means
+//! "do it later".  Replaces the old blocking popup.
 
 use std::cell::RefCell;
 
@@ -25,8 +27,7 @@ pub const DO_IT_LATER_ACTION_ID: &str = "HORIDRIVER_DO_IT_LATER";
 pub const REQUEST_ID_PREFIX: &str = "horidriver-update-restart";
 pub const THREAD_ID: &str = "horidriver-update";
 pub const TITLE: &str = "Update installed";
-pub const RESTART_TITLE: &str = "Restart Now";
-pub const DO_IT_LATER_TITLE: &str = "Do it later";
+pub const RESTART_TITLE: &str = "Reboot Now";
 /// Apple's action identifier when the notification body is clicked.
 pub const OPENED_ACTION_ID: &str = "com.apple.UNNotificationDefaultActionIdentifier";
 /// Apple's action identifier when the notification is dismissed.
@@ -42,11 +43,11 @@ pub enum RestartChoice {
 }
 
 pub fn body(version: &str) -> String {
-    format!("HORIDriver Tool {} is installed. Restart your Mac to use it.", version)
+    format!("HORIDriver Tool {} is installed. Reboot now, or close this notice to do it later.", version)
 }
 
 /// Map a notification action identifier to what the worker should do.
-/// Only the explicit "Restart Now" action restarts the Mac.
+/// Only the explicit "Reboot Now" action restarts the Mac.
 pub fn restart_choice(action_identifier: &str) -> RestartChoice {
     match action_identifier {
         RESTART_ACTION_ID => RestartChoice::RestartNow,
@@ -65,7 +66,7 @@ fn handle_choice(choice: RestartChoice) {
     };
     match choice {
         RestartChoice::RestartNow => {
-            store::agent_log("Restart now chosen from update notification");
+            store::agent_log("Reboot now chosen from update notification");
             std::thread::spawn(|| update::restart_now());
         }
         RestartChoice::DoItLater => {
@@ -82,7 +83,7 @@ fn handle_choice(choice: RestartChoice) {
         }
         RestartChoice::Opened => {
             store::agent_log(&format!(
-                "Update notification opened without choosing Restart Now; restart postponed after installing {}",
+                "Update notification opened without choosing Reboot Now; restart postponed after installing {}",
                 pending_version()
             ));
         }
@@ -136,17 +137,15 @@ thread_local! {
 }
 
 fn configure_categories(center: &UNUserNotificationCenter) {
+    // One action: macOS shows a single action as a visible button on the
+    // notification.  Adding "Do it later" would push both actions into the
+    // hidden "Options" menu; closing the notification means "do it later".
     let restart = UNNotificationAction::actionWithIdentifier_title_options(
         &NSString::from_str(RESTART_ACTION_ID),
         &NSString::from_str(RESTART_TITLE),
         UNNotificationActionOptions::empty(),
     );
-    let later = UNNotificationAction::actionWithIdentifier_title_options(
-        &NSString::from_str(DO_IT_LATER_ACTION_ID),
-        &NSString::from_str(DO_IT_LATER_TITLE),
-        UNNotificationActionOptions::empty(),
-    );
-    let actions = NSArray::from_slice(&[&*restart, &*later]);
+    let actions = NSArray::from_slice(&[&*restart]);
     let intents: Retained<NSArray<NSString>> = NSArray::from_slice(&[]);
     let category = UNNotificationCategory::categoryWithIdentifier_actions_intentIdentifiers_options(
         &NSString::from_str(CATEGORY_ID),
@@ -238,7 +237,7 @@ fn add_update_notification(center: &UNUserNotificationCenter, version: &str) {
 }
 
 /// Run the main run loop for a short time so macOS can deliver notification
-/// action clicks (Restart Now / Do it later) to the delegate.  Used instead of
+/// action clicks (Reboot Now / dismiss) to the delegate.  Used instead of
 /// `sleep` in the background worker's two-second loop.
 pub fn pump_run_loop(seconds: f64) {
     autoreleasepool(|_pool| {
@@ -267,11 +266,10 @@ mod tests {
         assert_eq!(RESTART_ACTION_ID, "HORIDRIVER_RESTART_NOW");
         assert_eq!(DO_IT_LATER_ACTION_ID, "HORIDRIVER_DO_IT_LATER");
         assert_eq!(TITLE, "Update installed");
-        assert_eq!(RESTART_TITLE, "Restart Now");
-        assert_eq!(DO_IT_LATER_TITLE, "Do it later");
+        assert_eq!(RESTART_TITLE, "Reboot Now");
         assert_eq!(
             body("1.2.3"),
-            "HORIDriver Tool 1.2.3 is installed. Restart your Mac to use it."
+            "HORIDriver Tool 1.2.3 is installed. Reboot now, or close this notice to do it later."
         );
     }
 }

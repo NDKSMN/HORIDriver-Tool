@@ -553,7 +553,7 @@ enum UpdateChecker {
 
     /// Script that replaces the installed app + kext from the staging folder.
     /// It does NOT restart the Mac: the agent posts a notification after
-    /// this succeeds and restarts only if the user clicks "Restart Now" in
+    /// this succeeds and restarts only if the user clicks "Reboot Now" in
     /// the notification.
     /// Run as root through osascript.
     /// Shell function for generated install scripts: prints a SHA-256 digest
