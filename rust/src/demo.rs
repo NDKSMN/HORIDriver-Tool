@@ -144,9 +144,9 @@ mod tests {
     fn demo_logs_use_the_given_version() {
         let d = demo_driver_log("9.9.9");
         assert!(d.contains("started (9.9.9)"));
-        assert!(!d.contains("1.0.1"));
+        assert!(!d.contains("1.0.2"));
         let a = demo_app_log("9.9.9");
         assert!(a.contains("driver 9.9.9, USB 0F0D:0152"));
-        assert!(!a.contains("1.0.1"));
+        assert!(!a.contains("1.0.2"));
     }
 }
